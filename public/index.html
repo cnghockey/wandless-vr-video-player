@@ -16,7 +16,7 @@
   button, select, input, .button { font: inherit; color: inherit; }
   button, .button { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 18px; cursor: pointer; }
   button:disabled { opacity: .45; cursor: default; }
-  .button input[type=file] { display: none; }
+  label input[type=file] { display: none; }
   .button { display: inline-block; }
   a.button { color: var(--text); text-decoration: none; }
   .primary { background: var(--accent); border-color: var(--accent); color: #111; font-weight: 700; }
@@ -33,14 +33,15 @@
   main { max-width: 1240px; margin: 0 auto; padding: 20px 24px 60px; }
   .alert { margin: 0 0 14px; color: #ff8a80; min-height: 1.4em; }
   .alert:empty { display: none; }
+  .notice { margin: 0 0 14px; color: var(--accent); }
   .note { color: var(--dim); font-size: 17px; margin: 18px 0 0; }
 
   .toolbar { display: flex; gap: 14px; flex-wrap: wrap; align-items: end; margin-bottom: 12px; }
   .field { display: grid; gap: 4px; color: var(--dim); font-size: 16px; }
   .field.grow { flex: 1 1 300px; }
-  #crumbs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 14px; color: var(--dim); }
-  #crumbs button { padding: 8px 14px; border-radius: 10px; font-size: 17px; }
-  #crumbs button:disabled { opacity: 1; background: transparent; border-color: transparent; color: var(--text); font-weight: 600; }
+  .crumbs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 14px; color: var(--dim); }
+  .crumbs button { padding: 8px 14px; border-radius: 10px; font-size: 17px; }
+  .crumbs button:disabled { opacity: 1; background: transparent; border-color: transparent; color: var(--text); font-weight: 600; }
 
   .grid { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
   .card { width: 100%; height: 100%; display: flex; flex-direction: column; gap: 6px; align-items: stretch; text-align: left; padding: 8px 8px 12px;
@@ -64,6 +65,9 @@
   .check { display: flex; gap: 10px; align-items: center; color: var(--dim); font-size: 17px; }
   .check input { width: 24px; height: 24px; }
   .credits { color: #6b7385; font-size: 14px; }
+  #headset { display: grid; gap: 14px; }
+  .actions { display: flex; gap: 12px; flex-wrap: wrap; }
+  .link { color: var(--accent); text-decoration: underline; cursor: pointer; }
   code { background: #0b0e13; padding: 2px 6px; border-radius: 6px; overflow-wrap: anywhere; }
 
   .sheet { position: fixed; inset: 0; z-index: 20; background: rgba(0, 0, 0, .66); display: grid; place-items: start center; padding: 24px 16px; overflow-y: auto; }
@@ -102,7 +106,7 @@
 </head>
 <body>
 <header class="bar">
-  <h1>Wandless <small>VR Video Player</small></h1>
+  <h1>Wandless <small>VR Video Player <span id="version"></span></small></h1>
   <nav class="tabs" role="tablist" aria-label="Sections">
     <button type="button" role="tab" id="tab-library" data-tab="library" aria-selected="true">Laptop</button>
     <button type="button" role="tab" id="tab-headset" data-tab="headset" aria-selected="false">This headset</button>
@@ -113,6 +117,7 @@
 
 <main>
   <p id="status" class="alert" hidden></p>
+  <p id="notice" class="notice" hidden></p>
 
   <div id="library" role="tabpanel" aria-labelledby="tab-library">
     <div class="toolbar">
@@ -128,45 +133,71 @@
         </select>
       </label>
     </div>
-    <nav id="crumbs" aria-label="Where you are in the folder"></nav>
+    <nav id="crumbs" class="crumbs" aria-label="Where you are in the folder"></nav>
     <ul id="list" class="grid"></ul>
     <p class="note">To add a folder, open the Wandless control page on the laptop. Then reload this page.</p>
     <p id="bookmark-tip" class="note" hidden>Bookmark this page (the star in the address bar). Next time, open the bookmark: no typing.</p>
   </div>
 
-  <div id="headset" class="page" role="tabpanel" aria-labelledby="tab-headset" hidden>
-    <section class="web-only">
-      <h2>Watch VR video with your hands alone</h2>
-      <p>Wandless is a free, open-source VR video player for the Meta Quest. It plays VR180 and flat video. Your hands are the whole remote: no controllers.</p>
-      <ol>
-        <li>Open this page in the Meta Quest Browser.</li>
-        <li>Tap <b>Choose a video</b> and pick a video stored on the headset.</li>
-        <li>Tap <b>Watch in VR</b>. The gestures are on the <b>How to use</b> tab.</li>
-      </ol>
-    </section>
-    <section>
-      <h2>Play a video stored on this headset</h2>
-      <p>It needs no laptop and no network.</p>
-      <label class="button primary">Choose a video <input id="pick" type="file" multiple></label>
-      <p class="note">Subtitles too: pick the subtitle file together with the video. Press and hold the first file, then tap the other.</p>
-      <p class="note web-only">Your video is not uploaded. It plays from this headset.</p>
-    </section>
-    <section class="web-only">
-      <h2>Stream from a Windows PC</h2>
-      <p>Install Wandless on a Windows PC. The headset then shows the video folders of the PC, with previews, subtitles and audio tracks. It is free and open source.</p>
-      <a class="button" href="https://github.com/cnghockey/wandless-vr-video-player#readme" rel="noopener noreferrer">Get Wandless on GitHub</a>
-      <p class="note">No network on a flight? <a href="" download="wandless.html">Download this page to the headset</a> first. Then open <code>file:///sdcard/Download/wandless.html</code> in the browser and bookmark it.</p>
-    </section>
-    <section class="laptop-only">
-      <h2>Watch with the laptop off</h2>
-      <p id="offline-note" hidden>This is the copy of the player on this headset. It plays only the files on this headset.</p>
-      <ol>
-        <li>With the laptop on, tap <b>Download the player to this headset</b>. Do this again after each update.</li>
-        <li>Put videos on the headset: open a video and tap <b>Download this video to the headset</b>, or copy files with a USB cable.</li>
-        <li>In the browser, open <code>file:///sdcard/Download/wandless.html</code> and bookmark it.</li>
-      </ol>
-      <a id="save-offline" class="button" href="/download/wandless.html" download hidden>Download the player to this headset</a>
-    </section>
+  <div id="headset" role="tabpanel" aria-labelledby="tab-headset" hidden>
+    <div class="page">
+      <section class="web-only">
+        <h2>Watch VR video with your hands alone</h2>
+        <p>Wandless is a free, open-source VR video player for the Meta Quest. It plays VR180 and flat video. Your hands are the whole remote: no controllers.</p>
+        <ol>
+          <li>Open this page in the Meta Quest Browser.</li>
+          <li>Tap <b>Choose videos</b> and pick the videos stored on the headset.</li>
+          <li>Tap a video, then <b>Watch in VR</b>. The gestures are on the <b>How to use</b> tab.</li>
+        </ol>
+      </section>
+      <section>
+        <h2>Play videos stored on this headset</h2>
+        <p>It needs no laptop and no network.</p>
+        <div class="actions">
+          <button type="button" id="open-last" class="primary" hidden></button>
+          <button type="button" id="pick-folder" class="primary" hidden>Choose a folder</button>
+          <label class="button primary" id="pick-label">Choose videos <input id="pick" type="file" multiple accept="video/*,.mp4,.m4v,.mov,.webm,.mkv"></label>
+          <label class="button" id="pick-subs-label" hidden>Add subtitle files <input id="pick-subs" type="file" multiple accept=".srt,.vtt,.ass,.ssa"></label>
+        </div>
+        <p class="note" id="pick-note">Pick all your videos in one go: press and hold the first one, then tap the others. Wandless then shows them in its own list, with a search box and previews.</p>
+        <p class="note">Subtitles inside an MKV video show by themselves. For subtitle files, tap <b>Add subtitle files</b> and pick them all: each one goes to the video with the same name.</p>
+        <p class="note">A file does not show in the picker? <label class="link">Choose from all files<input id="pick-any" type="file" multiple></label></p>
+        <p class="note web-only">Your video is not uploaded. It plays from this headset.</p>
+      </section>
+    </div>
+    <div id="local" hidden>
+      <div class="toolbar">
+        <label class="field grow">Search <input id="local-filter" type="search" placeholder="Find a video on this headset"></label>
+        <label class="field">Order <select id="local-sort"></select></label>
+      </div>
+      <nav id="local-crumbs" class="crumbs" aria-label="Where you are in the folder"></nav>
+      <ul id="local-list" class="grid"></ul>
+      <p id="local-note" class="note"></p>
+    </div>
+    <div class="page">
+      <section class="web-only">
+        <h2>Stream from a Windows PC</h2>
+        <p>Install Wandless on a Windows PC. The headset then shows the video folders of the PC, with previews, subtitles and audio tracks. It is free and open source.</p>
+        <a class="button" href="https://github.com/cnghockey/wandless-vr-video-player#readme" rel="noopener noreferrer">Get Wandless on GitHub</a>
+        <p class="note">No network on a flight? <a href="" download="wandless.html">Download this page to the headset</a> first. Then open <code>file:///sdcard/Download/wandless.html</code> in the browser and bookmark it.</p>
+      </section>
+      <section class="laptop-only">
+        <h2>Watch with the laptop off</h2>
+        <p id="offline-note" hidden>This is the copy of the player on this headset. It plays only the files on this headset.</p>
+        <ol>
+          <li>With the laptop on, tap <b>Download the player to this headset</b>. Do this again after each update.</li>
+          <li>Put videos on the headset: open a video and tap <b>Download this video to the headset</b>, or copy files with a USB cable.</li>
+          <li>In the browser, open <code>file:///sdcard/Download/wandless.html</code> and bookmark it.</li>
+        </ol>
+        <a id="save-offline" class="button" href="/download/wandless.html" download hidden>Download the player to this headset</a>
+      </section>
+      <section id="copy-info" hidden>
+        <h2>This copy of the player</h2>
+        <p id="copy-version"></p>
+        <button type="button" id="check-version">Check for a newer version</button>
+        <p class="note" id="check-result">The check asks GitHub one question. Nothing else leaves the headset.</p>
+      </section>
+    </div>
   </div>
 
   <div id="help" class="page" role="tabpanel" aria-labelledby="tab-help" hidden>
@@ -203,8 +234,11 @@
           subtitles inside the video. Picture subtitles (DVD and Blu-ray) cannot show.</li>
         <li>Subtitles too early or too late? On the Subtitles page of the menu, press Earlier or Later.</li>
         <li>For another audio track, the laptop sends that track as a second sound stream. Your choice of language stays for the next video.</li>
-        <li>A video from this headset can get its subtitle file: pick both together in <b>Choose a video</b>, or open the video,
-          then <b>Add a file</b>. The page cannot open a file you did not pick, so it cannot find the subtitles by itself.</li>
+        <li>A video from this headset shows the text subtitles inside it (MKV) by itself. For subtitle files, tap
+          <b>Add subtitle files</b> on the This headset tab and pick them all: each one goes to the video with the same name
+          (<code>Film.mkv</code>, <code>Film.en.srt</code>). A file with another name: open the video, then <b>Add a file</b>.</li>
+        <li>The browser gives this page only the files or the folder you choose. Where it can give a whole folder,
+          <b>Choose a folder</b> shows: the page then lists the folder with its subfolders, and finds the subtitle files in it.</li>
       </ul>
     </section>
     <section>
@@ -261,6 +295,7 @@
         <select id="subs" aria-label="Subtitles"></select>
         <label class="button small" id="subs-file-row" hidden>Add a file <input id="subs-file" type="file" accept=".srt,.vtt,.ass,.ssa"></label>
       </div>
+      <p id="subs-note" class="tip" hidden></p>
       <div class="setting">
         <span class="label">Speed</span>
         <div class="speed">
@@ -272,7 +307,7 @@
       </div>
     </div>
     <p id="save-video-row" hidden><a id="save-video" download>Download this video to the headset</a>, to watch it with the laptop off. A big file takes minutes.
-      <span id="save-subs-row" hidden><br><a id="save-subs" download>Download these subtitles too</a>, then pick both together on the This headset tab.</span></p>
+      <span id="save-subs-row" hidden><br><a id="save-subs" download>Download these subtitles too</a>. On the This headset tab, <b>Add subtitle files</b> puts them with the video.</span></p>
   </div>
 </div>
 <!--APP_SCRIPT-->

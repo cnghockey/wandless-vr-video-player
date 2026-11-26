@@ -6,7 +6,8 @@
 no remote, no controllers. Stream from your laptop, or play a file stored on the headset.
 
 **Try it now, with no PC:** on the headset, open <https://cnghockey.github.io/wandless-vr-video-player/> in the Meta Quest
-Browser. Tap **Choose a video**, pick a video stored on the headset, then tap **Watch in VR**. Nothing to install.
+Browser. Tap **Choose videos**, pick the videos stored on the headset, tap one, then tap **Watch in VR**. Nothing to
+install.
 
 **New here? Read [GUIDE.md](GUIDE.md):** setup, folders, the headset, gestures, passthrough, airplane mode.
 This README is the technical reference.
@@ -27,7 +28,8 @@ Free and open source. If you like it, [send a few sats over Lightning](#support-
   your room.
 - **Subtitles and audio tracks in VR.** Subtitle files next to the video, in a `Subs` folder, or inside the video;
   any audio track of the file, even the ones the browser cannot switch to. Your languages and your speed stay for the
-  next video. Speed in 0.05 steps, from 0.5× to 3×.
+  next video. Speed in 0.05 steps, from 0.5× to 3×. For a video stored on the headset, the page itself reads the text
+  subtitles inside an MKV file.
 - **No PC on the plane.** The whole player is one file that you save on the headset, and you can download videos
   from your library to the headset.
 
@@ -78,6 +80,12 @@ If the new version passes its self-test but then cannot start with your settings
 starts it, and keeps itself as `Wandless.new.exe` (the next try overwrites it). The window then says "back on version".
 Your folders, passcode, previews and certificate stay: they are not in the program file. A failed step leaves the
 running file as it is, and **Update now** can be pressed again. The headset reloads the page after the restart.
+
+**On the headset,** the page shows its version beside its name. A line at the top says what to do when the page is
+older than the laptop's Wandless (a tab that stayed open: reload it), or when a release is out (update on the
+laptop). The laptop tells the page both (`/api/info`): the headset asks GitHub nothing. The copy saved on the headset
+has no laptop to ask: see **Check for a newer version** in the airplane-mode section. `public/version.js` has the
+rule; `test/version.test.js` pins it.
 GitHub is trusted as it is: there is no signature of our own. `VR_UPDATES=off` stops the check.
 `lib/update.js` has the rules; `test/update.test.js` and `test/install.test.js` pin them.
 
@@ -169,7 +177,7 @@ addresses in the certificate before the passcode: they are private network numbe
 3. First visit only: a short page says what comes next (tap **Continue**), then the browser warns about the certificate.
    Tap **Advanced**, then **Proceed**.
 4. Enter the passcode on the keypad. Pick a folder, then a video: its page opens over the list.
-   For a file on the headset, open the **This headset** tab and tap **Choose a video**.
+   For files on the headset, open the **This headset** tab and tap **Choose videos**.
 5. Check the picture settings (projection, 3D layout), and the audio and subtitles if the video has them.
    Tap **Watch in VR**, or **Watch in your room** for passthrough.
 
@@ -198,16 +206,37 @@ the **Folder** list. It can open their subfolders too, and **Search** looks in e
    To put a laptop video on the headset: pick it, then tap **Download this video to the headset**
    (`/media/<folder id>/<file>?download=1`, saved under its own name in `Download`). Or copy it over USB.
 2. Later, in airplane mode: open the Quest Browser and go to `file:///sdcard/Download/wandless.html`.
-3. Tap **Choose a video** and pick a file stored on the headset. Tap **Watch in VR**.
+3. Tap **Choose videos** and pick your videos, all in one go: press and hold the first one, then tap the others.
+   The page then shows them in its own list: a search box, the order you choose, and a preview of each one.
+   Where the browser can give a whole folder, **Choose a folder** shows too: see below.
+4. Tap a video, then **Watch in VR**. One video chosen alone opens at once.
 
-The offline copy has no library and no password. It reads only the file you choose, and a subtitle file if you add
-one (**Add a file** on the video's page: SRT, WebVTT or ASS, read on the headset).
-**Not proven on a Quest yet.** It is proven in a desktop browser with all network blocked.
-Test it before a trip, at home, in this order:
-1. Save the offline copy (step 1 above). Turn on airplane mode, with Wi-Fi off.
-2. Type `file:///sdcard/Download/wandless.html`. Does the page open?
-3. Tap **Choose a video**. Do you see your headset videos?
-4. Pick one and tap **Watch in VR**. Does it play in VR?
+The offline copy has no laptop library and no password. A web page gets only what you choose in the browser's picker,
+so the picker is the one step the page cannot replace. After it, the page does the rest:
+
+- **The list.** Search, order (name, date, size) and previews, as on the laptop tab. A preview is one picture of the
+  video, made on the headset when you scroll to it and kept in the browser's store (IndexedDB), so it is made once.
+  No preview is made while a video is open.
+- **Subtitles inside an MKV video** show by themselves when they are text (SubRip, ASS, WebVTT). `public/mkv.js`
+  reads them from the file: from the file's index when it lists the subtitle lines (a few small reads), else by a
+  walk through the whole file (it reads the file once; the video's page shows the progress). Picture subtitles
+  (Blu-ray, DVD) cannot show, and the video's page says so. Subtitles inside an MP4 file still need the laptop.
+- **Subtitle files.** Tap **Add subtitle files** and pick them all. Each one goes to the video with the same name
+  (`Film.mkv`, `Film.en.srt`), by the laptop's rules (`subtitleFilesFor()` in `public/core.js`; a test compares both
+  on the same folder). A line under the list counts the files that found no video. For those: open the video, then
+  **Add a file**.
+- **A folder.** `showDirectoryPicker()` is asked only where the browser has it. The page then lists the folder with
+  its subfolders, finds the subtitle files in it (also in `Subs`), and keeps the folder in the browser's store: the
+  next visit shows it at once, or after one tap on **Open ... again**. Proven in desktop Edge. Not proven on a Quest:
+  the first line of each page load in the gesture log says whether the headset's browser has it (`folderChoice`).
+- **The picker.** **Choose videos** asks the picker for video files only, so subtitle files do not fill it. If a
+  video does not show there, use **Choose from all files**.
+- **The version.** The page shows its version beside its name. This copy is a file: it does not update by itself.
+  **Check for a newer version** asks GitHub once, only when you press it, and says how to get the new copy.
+
+The offline copy was used on a flight in November 2026 (one report, a Quest in airplane mode): the page opened from
+storage, a flat video played, and a subtitle file showed. The list, the previews, the folder choice and the subtitles
+inside MKV files are newer than that flight: they are proven in desktop Edge, not on a Quest yet.
 If a step fails, open an issue on GitHub and say which step. The copy on the web (below) needs a network: it has no
 offline cache.
 
@@ -216,7 +245,8 @@ offline cache.
 <https://cnghockey.github.io/wandless-vr-video-player/> is the same one-file player, published from `main` by
 `.github/workflows/web-copy.yml` (GitHub Pages). It is for a first try, and for a headset with no PC near it.
 
-- It plays only the files on the device that opens it: **Choose a video**. It has no library, no passcode and no log.
+- It plays only the files on the device that opens it: **Choose videos** (the section above). It has no laptop
+  library, no passcode and no log.
 - It asks its host for the page and for nothing else. The video is not uploaded. GitHub, the host, sees the internet
   address of the device when the page loads.
 - **Download this page to the headset** saves it as `wandless.html`, for airplane mode (the section above).
@@ -369,15 +399,21 @@ Send these numbers when a swipe misses or fires by accident.
   track title, the forced and SDH marks, or a language word in the file name. Your language comes first in the list.
 - In VR: over the bottom of a flat screen (a line is about 7 % of the screen height); with VR180, 1.4 m in front of
   you, a little low, following where you look slowly. While the menu shows, just above it.
-- **A video on the headset:** a web page can read only the files you pick, so it cannot find a subtitle file by itself.
-  Pick the video and its subtitle files together in **Choose a video** (press and hold the first file, then tap the
-  others), or add one later with **Add a file**. The language comes from the name: what follows the video's own name
-  (`Film.en.srt`), else the language words at the end (`subtitleTag()` in `public/core.js`; a word of the movie title
-  never counts: "Bad" in "Batman.Bad.Blood" is also a language code). Your remembered language chooses among them.
+- **A video on the headset:** a web page can read only the files you choose. Subtitle files chosen with
+  **Add subtitle files** (or found in a chosen folder) go to their video by name; one added with **Add a file** goes
+  to the open video. The language comes from the name: what follows the video's own name (`Film.en.srt`), the whole
+  name in a `Subs` folder (`2_English.srt`), else the language words at the end (`subtitleTag()` in `public/core.js`;
+  a word of the movie title never counts: "Bad" in "Batman.Bad.Blood" is also a language code). Your remembered
+  language chooses among the files and the tracks inside the video. With no remembered language, a subtitle file
+  shows, unless you turned subtitles off.
 - **To take a laptop video's subtitles to the headset:** choose them on the video's page, then tap **Download these
   subtitles too**. The laptop sends them as an SRT file named like the video (`Film.eng.srt`, UTF-8):
   `GET /api/subtitles/<folder id>/<file>?key=...&download=1`.
-- Subtitles inside a video work only from the laptop: the headset browser cannot read them out of a file.
+- **Subtitles inside a video on the headset:** the browser gives a page no access to them, so the page reads the
+  Matroska file itself (`public/mkv.js`, with no library). Text tracks only, with zlib and "header
+  stripping" packing. `test/mkv.test.js` builds files of each shape and also reads one that ffmpeg wrote; the reader
+  gives the same lines as ffmpeg on the public Matroska test file `test5.mkv` (8 tracks; checked by hand, the file
+  is not in this repository). Subtitles inside an MP4 work only from the laptop.
 
 **Audio tracks.** The headset browser plays ONE audio track of a file by itself, and has no way to switch
 (`HTMLMediaElement.audioTracks` does not exist in it). It plays the first track of an MKV, and the track marked
@@ -399,7 +435,8 @@ close together, the palm and fingertip gaps and how low each hand is (`hands-nea
 also logs how far below your line of sight the hand was (`below`, degrees) and how far from your head (`away`, cm), so
 the line between "in view" and "low" can be moved from facts. A look-away close logs how far you looked (`deg`).
 Each time a hand comes into the picture, the log says why and where the hand was (`hand-shown`). The first line of a
-session holds the version of the page.
+session holds the version of the page. Each time the page loads, one line (`page`) holds its version, the browser's
+version (`OculusBrowser/...`, `Chrome/...`), and whether the browser can give a whole folder (`folderChoice`).
 The swipe `speed` is a peak over single frames (a median of 7 m/s, more than a hand can do): use the distance.
 It holds no video names.
 It is there to tune the gestures from facts, not from memory. The file starts again
@@ -471,9 +508,9 @@ at its last change (2026-08-06).
 | Access | Passcode (number keypad) or password, lockout after wrong tries | None ("trusted network only") |
 | Passthrough masks | DeoVR packed alpha (mask in the red corners of fisheye circles), and filled backgrounds (green, violet, black...: the colour is cut); both found from the pictures, also for a file on the headset | Its own top-bottom matte (`alphaPack: "tb"` in a sidecar file), and chroma key |
 | Plain VR180 in passthrough | Half see-through; Passthrough on/off in VR | Chroma key over the room |
-| Without the PC | A copy on the web, with no install; the player saved on the headset as one file; videos downloadable to the headset | No |
+| Without the PC | A copy on the web, with no install; the player saved on the headset as one file, with its own list of the headset's videos (search, previews, a whole folder where the browser gives one); videos downloadable to the headset | No |
 | Library | Several folders, subfolders, search, previews; order by name, date or size | One media folder, thumbnails, an in-VR scene picker; order by title or length |
-| Subtitles | Files next to the video or in a `Subs` folder, and the text subtitles inside the video; Earlier / Later in VR | None found in its code |
+| Subtitles | Files next to the video or in a `Subs` folder, and the text subtitles inside the video (also for an MKV stored on the headset, with no PC); Earlier / Later in VR | None found in its code |
 | Audio tracks | Any track of the file: the laptop sends it in time with the video | None found in its code (the browser's own track only) |
 | Speed | − / + in 0.05 steps (0.5× to 3×), presets 1× to 2×, kept for the next video | One button: 0.5, 0.75, 1, 1.25, 1.5, 2×, kept |
 | Other | Gesture log for tuning | DeoVR-compatible library feed, per-file settings saved from the headset, chapters, a voice assistant, a faststart check |
@@ -483,6 +520,7 @@ at its last change (2026-08-06).
 A chroma key for a real green screen (uneven, with shadows: the cut here is for even filled backgrounds), a cut for
 fisheye videos with a filled background, a lens-exact MKX200 / VRCA220 model (they use the equidistant model at their
 angle), VR360, controller input, resume position, a password on the offline copy, picture subtitles (DVD, Blu-ray),
+the subtitles inside an MP4 stored on the headset, another audio track for a video stored on the headset,
 subtitle size and colour settings, a library you browse inside VR, settings kept per video (zoom, position), chapters,
 a warning for a file that starts slowly (its index at the end), and an on-the-fly conversion for files the headset cannot
 play (DTS sound; MKV, if the Quest does not play it). For `Wandless.exe`: a code signature (without one, SmartScreen warns

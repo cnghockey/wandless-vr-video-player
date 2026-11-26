@@ -967,6 +967,12 @@ function parseSrtVtt(src) {
   return cues.map(({ start, end, lines }) => ({ start, end, text: cleanCueText(lines.join('\n')) }));
 }
 
+// The words of the text field of one ASS or SSA line: no {\an8} marks, and \N is a line break. '' for a drawing.
+export function assWords(text) {
+  if (/\\p[1-9]/.test(text)) return ''; // a drawing, not words
+  return cleanCueText(text.replace(/\\[Nn]/g, '\n').replace(/\\h/g, ' '));
+}
+
 const ASS_FIELDS = ['layer', 'start', 'end', 'style', 'name', 'marginl', 'marginr', 'marginv', 'effect', 'text'];
 function assSeconds(t) {
   const m = /^(\d+):(\d{1,2}):(\d{1,2})[.:](\d{1,3})$/.exec((t || '').trim());
@@ -996,9 +1002,7 @@ function parseAss(src) {
       const i = fields.indexOf(name);
       return i < 0 ? '' : name === 'text' ? parts.slice(i).join(',') : parts[i] || ''; // the text is last and may hold commas
     };
-    const text = field('text');
-    if (/\\p[1-9]/.test(text)) continue; // a drawing, not words
-    cues.push({ start: assSeconds(field('start')), end: assSeconds(field('end')), text: cleanCueText(text.replace(/\\[Nn]/g, '\n').replace(/\\h/g, ' ')) });
+    cues.push({ start: assSeconds(field('start')), end: assSeconds(field('end')), text: assWords(field('text')) });
   }
   return cues;
 }
@@ -1225,4 +1229,83 @@ export function syncAudio(drift, rate) {
   if (!Number.isFinite(drift) || Math.abs(drift) > 0.15) return { jump: true, rate };
   if (Math.abs(drift) < 0.03) return { jump: false, rate };
   return { jump: false, rate: rate * (1 - Math.max(-0.05, Math.min(0.05, drift))) };
+}
+
+// ---------------------------------------------------------------- the files on the headset
+
+// The same kinds of file as the laptop lists (lib/library.js, lib/tracks.js).
+export const isVideoName = (name) => /\.(mp4|m4v|mov|webm|mkv)$/i.test(name);
+export const isSubtitleName = (name) => /\.(srt|vtt|ass|ssa)$/i.test(name);
+
+const folderOf = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
+const fileOf = (p) => p.slice(p.lastIndexOf('/') + 1);
+const SUBS_FOLDERS = new Set(['subs', 'sub', 'subtitles']);
+
+// The subtitle files that belong to a video, among the files chosen on the headset. Paths have '/' between parts;
+// files chosen one by one have no folder. The laptop's rules (lib/tracks.js):
+//   - beside the video, named like it: "Film.mkv" -> "Film.srt", "Film.en.srt";
+//   - in a Subs folder beside it: files named like the video, or every file when the video is alone in its folder;
+//   - in Subs/<the video's name>/: every file.
+// loose: the video is the only one chosen, so every subtitle file beside it is its own, whatever its name.
+// Returns [{ path, tag }] in the order of subtitlePaths. tag: the words that name the language.
+export function subtitleFilesFor(videoPath, subtitlePaths, videoPaths = [videoPath], { loose = false } = {}) {
+  const dir = folderOf(videoPath);
+  const video = fileOf(videoPath);
+  const base = video.replace(/\.[^.]+$/, '').toLowerCase();
+  const alone = videoPaths.filter((v) => folderOf(v) === dir).length <= 1;
+  const out = [];
+  for (const path of subtitlePaths) {
+    const name = fileOf(path);
+    const named = name.toLowerCase().startsWith(`${base}.`);
+    const at = folderOf(path);
+    let below = null; // the folders between the video's folder and the file: [] = beside the video
+    if (at === dir) below = [];
+    else if (!dir || at.startsWith(`${dir}/`)) below = at.slice(dir ? dir.length + 1 : 0).split('/');
+    if (!below) continue;
+    const inSubs = below.length > 0 && SUBS_FOLDERS.has(below[0].toLowerCase());
+    const mine = below.length === 0 ? named || loose
+      : below.length === 1 ? inSubs && (named || alone)
+        : below.length === 2 && inSubs && below[1].toLowerCase() === base;
+    if (!mine) continue;
+    const stem = name.replace(/\.[^.]+$/, '');
+    // Named like the video: the words after its name. In a Subs folder: the whole name ("2_English"), as the laptop
+    // reads it. Beside the video with another name: only the language words at the end, never a word of a title.
+    out.push({ path, tag: named ? stem.slice(base.length + 1) : below.length ? stem : subtitleTag(name, video) });
+  }
+  return out;
+}
+
+// A folder of the headset, read through the browser's folder handle (its entries() gives [name, handle] pairs, and
+// a file handle's getFile() gives the file). Like the laptop's scan (lib/library.js): hidden folders are skipped,
+// at most maxDepth levels down and maxFiles videos.
+// Returns { videos: [{ path, name, size, date, handle }], subtitles: [{ path, name, handle }] }, by path.
+export async function listPickedFolder(dir, { maxFiles = 5000, maxDepth = 6, onProgress = () => {} } = {}) {
+  const videos = [];
+  const subtitles = [];
+  async function walk(folder, prefix, depth) {
+    if (depth > maxDepth) return;
+    let entries = [];
+    try {
+      for await (const pair of folder.entries()) entries.push(pair);
+    } catch {
+      entries = []; // a folder the browser may not read
+    }
+    for (const [name, handle] of entries) {
+      if (videos.length >= maxFiles) return;
+      if (name.startsWith('.')) continue;
+      const path = prefix ? `${prefix}/${name}` : name;
+      if (handle.kind === 'directory') await walk(handle, path, depth + 1);
+      else if (isSubtitleName(name)) subtitles.push({ path, name, handle });
+      else if (isVideoName(name)) {
+        try {
+          const file = await handle.getFile();
+          videos.push({ path, name, size: file.size, date: file.lastModified, handle });
+          onProgress(videos.length);
+        } catch { /* the file went away while reading */ }
+      }
+    }
+  }
+  await walk(dir, '', 0);
+  const byPath = (a, b) => a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: 'base' });
+  return { videos: videos.sort(byPath), subtitles: subtitles.sort(byPath) };
 }

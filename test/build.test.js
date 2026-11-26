@@ -20,9 +20,12 @@ test('the build makes one self-contained page: no modules, no import map, one sc
   assert.ok(!/<link[^>]*rel=["']?stylesheet/.test(html), 'no external stylesheet');
   assert.ok(html.includes('id="pick"') && html.includes('id="vr"'), 'the page markup survived');
   assert.ok(html.includes('Z2xURg'), 'the hand models are inside (a .glb file starts with "glTF", base64 "Z2xURg")');
-  const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  assert.ok(html.includes(`version:"${version}"`), 'the page knows its version, for the gesture log');
+  const { version, repository } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.ok(html.includes(JSON.stringify(version)), 'the page knows its version: it shows it, and the gesture log records it');
   assert.ok(!html.includes('__WANDLESS_VERSION__'), 'the name the build replaces is gone');
+  assert.ok(!html.includes('__WANDLESS_REPO__'), 'and the project name too');
+  const repo = repository.replace('https://github.com/', '');
+  assert.ok(html.includes(`https://api.github.com/repos/${repo}/releases/latest`) || html.includes(`"${repo}"`), 'a copy can ask GitHub for a newer version');
   fs.rmSync(out, { recursive: true, force: true });
 });
 

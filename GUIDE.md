@@ -4,7 +4,7 @@ Wandless VR Video Player (Wandless for short) plays VR180 and flat videos on a M
 
 - **From your PC:** a small server on a Windows PC streams your video folders to the headset over Wi-Fi.
 - **From the headset:** a copy of the player saved on the headset plays videos stored on the headset, with no PC and no network.
-- **A first try, with no PC:** on the headset, open <https://cnghockey.github.io/wandless-vr-video-player/> in the Meta Quest Browser. Tap **Choose a video** and pick a video stored on the headset.
+- **A first try, with no PC:** on the headset, open <https://cnghockey.github.io/wandless-vr-video-player/> in the Meta Quest Browser. Tap **Choose videos** and pick the videos stored on the headset.
 
 Tested on a Meta Quest 3S with the Meta Quest Browser. Other browsers (for example Wolvic) may give the page no hand data.
 
@@ -43,6 +43,9 @@ the control page shows **Version x.y.z is out**, with what changed. Press **Upda
 version, checks that it starts on your PC, and then restarts in a new window. Your folders, passcode and previews stay.
 Then reload the page on the headset. If you keep the player on the headset for use with no PC, download it again
 (section 10).
+
+The page on the headset shows its version beside the name **Wandless**. A line at the top tells you when to reload the
+page, and when a new version is out.
 
 ## 3. Choose a passcode (the first time)
 
@@ -162,9 +165,13 @@ The other pages have **‹ Back** at the top left and **X** at the top right:
 Picture subtitles (from a DVD or a Blu-ray) cannot show. In VR, the subtitles show over the bottom of a flat screen.
 With a VR180 video, they show in front of you, a little low.
 
-**A video stored on the headset.** The page can open only the files you pick, so it cannot find the subtitles by
-itself. In **Choose a video**, pick the video and its subtitle file together: press and hold the first file, then tap
-the other. Or open the video, then tap **Add a file**. Subtitles inside a video work only from the PC.
+**A video stored on the headset.**
+- The text subtitles inside an MKV video show in the list of choices by themselves. The first time you choose one,
+  the page reads the file: a moment for most files, longer for a few (the page shows the progress).
+- Subtitle files: on the **This headset** tab, tap **Add subtitle files** and pick them all in one go. Each one goes
+  to the video with the same name (`Film.mkv` and `Film.en.srt`). A file with another name: open the video, then tap
+  **Add a file**.
+- Picture subtitles cannot show. Subtitles inside an MP4 video work only from the PC.
 
 **To take a PC video's subtitles to the headset:** on the video's page, choose the subtitles, then tap **Download these
 subtitles too**. They get the video's name, so you find them next to it.
@@ -216,13 +223,23 @@ You do not need the PC or the network for videos stored on the headset. You need
 
 **On the plane (airplane mode):**
 1. Open the bookmark.
-2. Tap **Choose a video** and pick a video on the headset. To have its subtitles, pick the subtitle file (SRT,
-   WebVTT or ASS) with it: press and hold the first file, then tap the other.
-3. Tap **Watch in VR**.
+2. Tap **Choose videos**. Pick all your videos in one go: press and hold the first one, then tap the others.
+   If you see **Choose a folder**, use it: pick the folder that holds your videos, once. Next time, the page shows
+   that folder again by itself, or after one tap on **Open ... again**.
+3. The page shows your videos in its own list, with a search box and previews. Tap a video.
+4. Tap **Watch in VR**.
 
-The offline copy has no folder list and no passcode. It plays only the files you choose.
+The browser's picker is the one step the page cannot change: a web page gets only the files you choose there.
+**Choose videos** asks it for videos only, so the subtitle files do not fill it. If a video is missing there, tap
+**Choose from all files**.
 
-**Not proven on a Quest yet.** Test it at home with Wi-Fi off before a trip.
+Subtitles: see section 8, **A video stored on the headset**.
+
+The offline copy has no passcode. It does not update by itself: the page shows its version, and
+**Check for a newer version** (it needs a network) tells you when to download the copy again.
+
+The offline copy was used on a flight (a Quest in airplane mode, November 2026). The list, the previews, the folder
+choice and the subtitles inside MKV videos are newer: test them at home with Wi-Fi off before a trip.
 
 ## 11. Problems
 
@@ -253,7 +270,8 @@ The offline copy has no folder list and no passcode. It plays only the files you
 - The headset can open only the folders in `folders.txt`.
 - The control page answers only on this PC (`127.0.0.1`), never on the Wi-Fi. Anyone who uses this PC can open it.
 - The player has no account and no tracking. One thing leaves your network: at each start, Wandless asks GitHub if
-  there is a new version. GitHub sees your internet address. Nothing else is sent.
+  there is a new version. GitHub sees your internet address. Nothing else is sent. The copy saved on the headset asks
+  GitHub the same question only when you press **Check for a newer version**.
 - The copy on the web (<https://cnghockey.github.io/wandless-vr-video-player/>) is on GitHub Pages. GitHub sees your
   internet address when the page loads. The page asks for nothing else. Your video is not uploaded: it plays from the headset.
 - Wandless keeps a small gesture log on the PC (`.state\session-log.jsonl` in the Wandless folder): how the menu opened and closed, swipes,

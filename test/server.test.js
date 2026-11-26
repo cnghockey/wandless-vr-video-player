@@ -69,6 +69,7 @@ before(async () => {
     stateDir,
     appFile: path.join(pub, 'index.html'),
     throttle: new Throttle({ free: 3, baseMs: 60_000 }),
+    about: () => ({ version: '1.2.3', newer: '1.3.0' }),
   });
 });
 
@@ -113,6 +114,7 @@ test('after login: page, script and library work, and hide non-video and hidden 
   assert.equal(page.body.toString(), '<h1>hello</h1>');
   const info = JSON.parse((await request('GET', '/api/info', h)).body.toString());
   assert.equal(info.locked, true);
+  assert.deepEqual([info.version, info.newer], ['1.2.3', '1.3.0'], 'the laptop version and a release that is out, for the page');
   const dl = await request('GET', '/download/wandless.html', h);
   assert.equal(dl.status, 200);
   assert.match(dl.headers['content-disposition'], /attachment/);

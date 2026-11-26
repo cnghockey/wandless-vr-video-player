@@ -8,10 +8,16 @@ import {
   dragAngles, inGestureZone, SwipeDetector, flickSeconds, skipLabel, DoublePinch, HandsTogether, PRAYER_LOW_ANGLE, SEE_THROUGH, listFolder, parentDir,
   SPEED_PRESETS, SPEED_MIN, SPEED_MAX, clampSpeed, stepSpeed, formatSpeed, compareBy, formatSize, cueText, wrapLines, decodeText,
   parseSubtitles, describeSubtitle, audioLabel, numberSameLabels, orderByLanguage, pickSubtitle, baseLanguage, syncAudio,
-  readFrames, keyCbCr, CUT_WIDTH, colourName, subtitleTag, AwayGuard,
+  readFrames, keyCbCr, CUT_WIDTH, colourName, subtitleTag, AwayGuard, isVideoName, isSubtitleName, subtitleFilesFor, listPickedFolder,
 } from './core.js';
+import { openMkv } from './mkv.js';
+import { versionNotice } from './version.js';
 
 const $ = (id) => document.getElementById(id);
+
+// scripts/build.mjs puts these in: this page's version, and the project on GitHub ("owner/name").
+const VERSION = typeof __WANDLESS_VERSION__ === 'string' ? __WANDLESS_VERSION__ : '';
+const REPO = typeof __WANDLESS_REPO__ === 'string' ? __WANDLESS_REPO__ : '';
 
 const FRAMEBUFFER_SCALE = 1.5; // sharper video, more GPU work. Lower it if the headset runs hot.
 const SCREEN_HEIGHT = 2; // metres, flat screen at scale 1
@@ -1139,7 +1145,7 @@ renderer.xr.addEventListener('sessionstart', () => {
   }
   sessionStartedAt = now;
   logEvent('start', { mode: state.passthrough ? 'passthrough' : 'vr', projection: state.projection, stereo: state.stereo,
-    cut: state.background ? state.background.kind : 'none', version: typeof __WANDLESS_VERSION__ === 'string' ? __WANDLESS_VERSION__ : '' }); // scripts/build.mjs puts the version in
+    cut: state.background ? state.background.kind : 'none', version: VERSION }); // scripts/build.mjs puts the version in
   setTimeout(() => logEvent('inputs', { inputs: describeInputs(renderer.xr.getSession()) }), 3000); // hands connect after the start
   video.play().catch((err) => showError(`Cannot start playback: ${err.message}`));
 });
@@ -1363,6 +1369,7 @@ function renderSaveSubs() {
 async function chooseSubtitle(choice, { remember: keep = false } = {}) {
   Object.assign(subs, { choice, cues: [], delay: 0, loading: false });
   $('subs').value = choice ? String(tracks.subtitles.indexOf(choice)) : '';
+  setSubsNote(); // not the line of the choice before
   renderSaveSubs();
   if (keep) {
     const lang = choice ? baseLanguage(choice.language) : '';
@@ -1378,11 +1385,15 @@ async function chooseSubtitle(choice, { remember: keep = false } = {}) {
   subs.loading = true;
   let cues = null;
   try {
-    const res = await fetch(choice.url, { credentials: 'same-origin' });
-    if (res.ok) cues = (await res.json()).cues.map(([start, end, text]) => ({ start, end, text }));
+    if (choice.load) cues = await choice.load(); // inside a video on this headset: the page reads the file
+    else {
+      const res = await fetch(choice.url, { credentials: 'same-origin' });
+      if (res.ok) cues = (await res.json()).cues.map(([start, end, text]) => ({ start, end, text }));
+    }
   } catch { /* shown below */ }
   if (subs.choice !== choice) return; // you chose something else meanwhile
   subs.loading = false;
+  setSubsNote(cues && !cues.length ? 'This subtitle track holds no lines.' : undefined);
   if (!cues) {
     showError('These subtitles could not load.');
     chooseSubtitle(null);
@@ -1419,7 +1430,16 @@ async function loadTracks(base) {
   renderTrackChoices();
 }
 
+// One line under the subtitle choice: what the page is doing, or why some subtitles cannot show.
+let subsNote = ''; // the line for this video when nothing is loading
+function setSubsNote(text = subsNote) {
+  $('subs-note').textContent = text;
+  $('subs-note').hidden = !text;
+}
+
 function resetTracks() {
+  subsNote = '';
+  setSubsNote();
   useSideAudio(null);
   Object.assign(tracks, { audio: [], subtitles: [], nativeSure: true, audioChoice: null });
   Object.assign(subs, { choice: null, cues: [], loading: false, delay: 0 });
@@ -1456,6 +1476,7 @@ $('subs-file').addEventListener('change', async () => {
 // base: the video's laptop address after /media/, for its tracks. A laptop video can also be downloaded to the
 // headset, for watching later with no laptop.
 function choose({ url, name, isBlob = false, layoutUrl = null, base = null, thumb = null, facts = '' }) {
+  if (previewStop) previewStop();
   resetTracks();
   $('save-video-row').hidden = isBlob;
   if (!isBlob) $('save-video').href = `${url}?download=1`;
@@ -1526,6 +1547,9 @@ function closeVideo() {
   resetView();
   state.zoom = 1;
   renderList();
+  selectedLocal = null;
+  renderLocal();
+  previewWorker(); // previews wait while a video is open
   const session = renderer.xr.getSession();
   if (session) session.end();
 }
@@ -1572,35 +1596,6 @@ $('cut').addEventListener('change', () => {
   state.background = { found: seen && seen.background, black: MANUAL_BLACK }[$('cut').value] || null;
   applyRoom();
   updateReady();
-});
-
-// One pick can hold the video and its subtitle files (press and hold the first file, then tap the others). The
-// subtitles are read here; your remembered language chooses among them, else the first one shows.
-$('pick').addEventListener('change', async () => {
-  const files = [...$('pick').files];
-  $('pick').value = '';
-  const isSubtitle = (f) => /\.(srt|vtt|ass|ssa)$/i.test(f.name);
-  const file = files.find((f) => !isSubtitle(f));
-  if (!file) {
-    if (files.length) showStatus('Pick the video too: its subtitle files go with it.');
-    return;
-  }
-  showStatus('');
-  selectedPath = null;
-  renderList();
-  choose({ url: URL.createObjectURL(file), name: file.name, isBlob: true, facts: `${formatSize(file.size)} · on this headset` });
-  const key = shownKey;
-  const added = [];
-  for (const s of files.filter(isSubtitle)) {
-    const choice = await addSubtitleFile(s);
-    if (choice) added.push(choice);
-  }
-  if (!added.length || shownKey !== key) return; // none, or you chose another video meanwhile
-  let pref = null;
-  try {
-    pref = JSON.parse(recall('vr-subs') || 'null');
-  } catch { /* nothing remembered */ }
-  chooseSubtitle((pref && pref.lang && pickSubtitle(added, pref)) || added[0]);
 });
 
 // ---- the laptop's library
@@ -1765,14 +1760,386 @@ async function loadLibrary() {
   }
 }
 $('filter').addEventListener('input', renderList);
-$('sort').addEventListener('change', () => {
-  sortBy = $('sort').value;
-  remember('vr-sort', sortBy);
-  renderList();
-});
+for (const id of ['sort', 'local-sort']) {
+  $(id).addEventListener('change', () => {
+    sortBy = $(id).value;
+    remember('vr-sort', sortBy);
+    $('sort').value = sortBy;
+    $('local-sort').value = sortBy;
+    renderList();
+    renderLocal();
+  });
+}
 $('folder').addEventListener('change', () => {
   loadFolder($('folder').value).catch((err) => { $('list').textContent = `Cannot load the folder: ${err.message}`; });
 });
+
+// ---- the videos on this headset
+
+// The browser gives this page only what you choose. A folder is listed whole, with its subfolders and its subtitle
+// files, and the browser can give it again next time. Files chosen one by one stay until the page closes.
+const local = { videos: [], subtitles: [], dir: '', top: '' }; // top: the chosen folder's name, '' = files chosen one by one
+let selectedLocal = null;
+const fileOfItem = (item) => (item.file ? Promise.resolve(item.file) : item.handle.getFile());
+$('local-sort').replaceChildren(...[...$('sort').options].map((o) => option(o.value, o.textContent)));
+$('local-sort').value = sortBy;
+
+// A small store in the browser for what does not fit in localStorage: the folder you chose, and the previews.
+let dbOpen = null;
+function db() {
+  dbOpen = dbOpen || new Promise((resolve, reject) => {
+    const req = indexedDB.open('wandless', 1);
+    req.onupgradeneeded = () => {
+      req.result.createObjectStore('kept');
+      req.result.createObjectStore('previews');
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return dbOpen;
+}
+const kept = {
+  get: (name, key) => db().then((d) => new Promise((resolve) => {
+    const r = d.transaction(name).objectStore(name).get(key);
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => resolve(undefined);
+  })).catch(() => undefined),
+  set: (name, key, value) => db().then((d) => new Promise((resolve) => {
+    const t = d.transaction(name, 'readwrite');
+    t.objectStore(name).put(value, key);
+    t.oncomplete = () => resolve(true);
+    t.onerror = () => resolve(false);
+    t.onabort = () => resolve(false);
+  })).catch(() => false),
+};
+
+// Previews are made here, one at a time: one picture from each video you scroll to, kept in the browser's store.
+const previewUrls = new Map(); // a video's key -> its picture's address, '' = none could be made
+const previewKey = (v) => `${v.path}|${v.size}|${v.date}`;
+const previewQueue = [];
+let previewBusy = false;
+let previewStop = null; // ends the preview in the making: the video you open needs the headset's decoders more
+
+// The next `name` event of a video element. A video the browser cannot read, or 8 s with no answer, is an error.
+const mediaEvent = (el, name, ms = 8000) => new Promise((resolve, reject) => {
+  const fail = () => reject(new Error(`no ${name}`));
+  const timer = setTimeout(fail, ms);
+  el.addEventListener('error', fail, { once: true });
+  el.addEventListener(name, () => {
+    clearTimeout(timer);
+    resolve();
+  }, { once: true });
+});
+
+// One picture of the video, 360 px wide: one eye of a 3D file, as the laptop makes its previews (lib/thumbs.js).
+// null = none could be made. undefined = stopped before the end: try again later.
+async function grabPicture(file, name) {
+  const url = URL.createObjectURL(file);
+  const probe = Object.assign(document.createElement('video'), { muted: true, preload: 'auto', src: url });
+  let stopped = false;
+  previewStop = () => {
+    stopped = true;
+    probe.removeAttribute('src');
+    probe.load(); // frees the decoder now
+    probe.dispatchEvent(new Event('error')); // and ends the wait below
+  };
+  try {
+    await mediaEvent(probe, 'loadedmetadata');
+    const seeked = mediaEvent(probe, 'seeked');
+    probe.currentTime = Number.isFinite(probe.duration) ? Math.max(0.1, Math.min(probe.duration * 0.1, 240)) : 0.1;
+    await seeked;
+    const { stereo } = guessLayout(name, probe.videoWidth, probe.videoHeight);
+    const w = stereo === 'sbs' ? probe.videoWidth / 2 : probe.videoWidth;
+    const h = stereo === 'tb' ? probe.videoHeight / 2 : probe.videoHeight;
+    if (!w || !h) return null;
+    const canvas = Object.assign(document.createElement('canvas'), { width: 360, height: Math.round((360 * h) / w) });
+    canvas.getContext('2d').drawImage(probe, 0, 0, w, h, 0, 0, canvas.width, canvas.height);
+    return await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.72));
+  } catch {
+    return stopped ? undefined : null;
+  } finally {
+    previewStop = null;
+    probe.removeAttribute('src');
+    probe.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function previewWorker() {
+  if (previewBusy) return;
+  previewBusy = true;
+  while (previewQueue.length && $('sheet').hidden) { // not while a video is open: the headset decodes few videos at once
+    const { item, show } = previewQueue.shift();
+    const key = previewKey(item);
+    if (!previewUrls.has(key)) {
+      let blob = await kept.get('previews', key);
+      if (!blob) {
+        blob = await fileOfItem(item).then((file) => grabPicture(file, item.name)).catch(() => null);
+        if (blob === undefined) { // a video opened meanwhile: this preview waits for its turn again
+          previewQueue.unshift({ item, show });
+          break;
+        }
+        if (blob) kept.set('previews', key, blob);
+      }
+      previewUrls.set(key, blob ? URL.createObjectURL(blob) : '');
+    }
+    show();
+  }
+  previewBusy = false;
+  if (previewQueue.length && $('sheet').hidden) previewWorker(); // the video closed while this one stopped
+}
+
+const previewWanted = new WeakMap(); // a card's empty box -> what to do when you scroll to it
+const previewWatcher = typeof IntersectionObserver === 'function'
+  ? new IntersectionObserver((seen) => {
+    for (const s of seen) {
+      if (!s.isIntersecting) continue;
+      previewWatcher.unobserve(s.target);
+      previewWanted.get(s.target)?.();
+    }
+  }, { rootMargin: '300px' })
+  : null;
+
+function localCard(v, title) {
+  const facts = [formatSize(v.size), formatDay(v.date)].filter(Boolean).join(' · ');
+  return card((button) => {
+    const picture = (url) => Object.assign(document.createElement('img'), { alt: '', src: url });
+    const url = previewUrls.get(previewKey(v));
+    if (url) button.appendChild(picture(url));
+    else {
+      const box = Object.assign(document.createElement('div'), { className: 'box', textContent: '▶' });
+      button.appendChild(box);
+      if (url === undefined) {
+        const ask = () => {
+          previewQueue.push({ item: v, show: () => {
+            const made = previewUrls.get(previewKey(v));
+            if (made && box.isConnected) box.replaceWith(picture(made));
+          } });
+          previewWorker();
+        };
+        previewWanted.set(box, ask);
+        if (previewWatcher) previewWatcher.observe(box);
+        else ask();
+      }
+    }
+    button.append(textLine('name', title), textLine('meta', facts));
+  }, () => openLocal(v), v.path === selectedLocal);
+}
+
+function openLocalDir(dir) {
+  local.dir = dir;
+  $('local-filter').value = '';
+  renderLocal();
+}
+
+// The list of the headset's videos: as the laptop's list, from the files you chose.
+function renderLocal() {
+  const has = local.videos.length > 0;
+  $('local').hidden = !has;
+  $('pick-subs-label').hidden = !has || !!local.top; // a chosen folder brings its own subtitle files
+  if (previewWatcher) previewWatcher.disconnect();
+  const list = $('local-list');
+  const nav = $('local-crumbs');
+  list.replaceChildren();
+  nav.replaceChildren();
+  const q = $('local-filter').value.trim().toLowerCase();
+  if (q) {
+    const found = local.videos.filter((v) => v.path.toLowerCase().includes(q)).sort(compareBy(sortBy, 'path'));
+    for (const v of found.slice(0, 300)) list.appendChild(localCard(v, v.path));
+  } else {
+    const parts = local.dir ? local.dir.split('/') : [];
+    const steps = [{ label: local.top || 'Your videos', dir: '' }, ...parts.map((part, i) => ({ label: part, dir: parts.slice(0, i + 1).join('/') }))];
+    steps.forEach((step, i) => {
+      if (i) nav.append(' / ');
+      const b = Object.assign(document.createElement('button'), { type: 'button', textContent: step.label, disabled: i === steps.length - 1 });
+      b.addEventListener('click', () => openLocalDir(step.dir));
+      nav.appendChild(b);
+    });
+    const level = listFolder(local.videos, local.dir, sortBy);
+    if (local.dir) list.appendChild(folderCard('Up one folder', parentDir(local.dir) || 'the top', () => openLocalDir(parentDir(local.dir)), true));
+    for (const f of level.folders) {
+      list.appendChild(folderCard(f.name, `${f.count} video${f.count === 1 ? '' : 's'} · ${formatSize(f.size)}`,
+        () => openLocalDir(local.dir ? `${local.dir}/${f.name}` : f.name)));
+    }
+    for (const v of level.files.slice(0, 300)) list.appendChild(localCard(v, v.name));
+  }
+  if (has && !list.children.length) list.textContent = 'No video matches your search.';
+}
+
+// How many of the chosen subtitle files found their video, so a file with another name does not get lost silently.
+function renderLocalNote() {
+  const paths = local.videos.map((v) => v.path);
+  const loose = !local.top && paths.length === 1;
+  const all = local.subtitles.map((s) => s.path);
+  const used = new Set(paths.flatMap((path) => subtitleFilesFor(path, all, paths, { loose }).map((s) => s.path)));
+  const lost = all.length - used.size;
+  $('local-note').textContent = !all.length ? ''
+    : `${all.length} subtitle file${all.length === 1 ? '' : 's'}: ${used.size} with a video`
+      + (lost ? `, ${lost} with no video of the same name (open the video, then tap Add a file).` : '.');
+}
+
+// The subtitles inside an MKV video, as choices for the menu. A track is read when you choose it: from the file's
+// index when the index lists its lines (many small places, asked for in a few calls), else by one walk through the
+// whole file, which gives every text track at once. pictures: how many tracks are pictures (Blu-ray, DVD).
+async function insideSubtitles(file, key) {
+  const read = (offset, length) => file.slice(offset, offset + length).arrayBuffer().then((b) => new Uint8Array(b));
+  // Many places in one call: a Blob made of the slices is read in one go.
+  const readMany = async (ranges) => {
+    const all = new Uint8Array(await new Blob(ranges.map(([offset, length]) => file.slice(offset, offset + length))).arrayBuffer());
+    let at = 0;
+    return ranges.map(([, length]) => all.subarray(at, (at += length)));
+  };
+  const mkv = await openMkv(read, file.size, { readMany }).catch(() => null);
+  if (!mkv) return { choices: [], pictures: 0 };
+  const text = mkv.subtitles.filter((s) => s.text);
+  const options = {
+    stopped: () => shownKey !== key,
+    onProgress: (done) => {
+      if (shownKey === key && subs.loading) setSubsNote(`Reading the subtitles inside the video: ${Math.round(done * 100)} %`);
+    },
+  };
+  let whole = null; // the walk through the whole file, started once
+  const choices = text.map((s) => ({
+    ...describeSubtitle({ source: 'video', language: s.language, title: s.title, forced: s.forced, hi: s.hi }),
+    load: async () => {
+      if (!whole) {
+        const got = await mkv.words([s.number], { ...options, indexOnly: true });
+        if (got.fromIndex && got.cues.get(s.number).length) return got.cues.get(s.number);
+      }
+      // No index, or no line of this track in it (the index may leave a track out): read the file.
+      whole = whole || mkv.words(text.map((t) => t.number), { ...options, scan: true });
+      return (await whole).cues.get(s.number);
+    },
+  }));
+  return { choices, pictures: mkv.subtitles.length - text.length };
+}
+
+// Opens a video of the list, with its subtitle files (found by their names) and the subtitles inside it. Your
+// remembered language chooses among them; else a subtitle file shows, unless you turned subtitles off.
+async function openLocal(item) {
+  let file;
+  try {
+    file = await fileOfItem(item);
+  } catch {
+    showStatus(`${item.name} cannot be read any more. Choose the folder again.`);
+    return;
+  }
+  showStatus('');
+  selectedPath = null; // no card of the laptop's list stays marked
+  renderList();
+  selectedLocal = item.path;
+  renderLocal();
+  choose({ url: URL.createObjectURL(file), name: item.path, isBlob: true, facts: `${formatSize(file.size)} · on this headset`,
+    thumb: previewUrls.get(previewKey(item)) || null });
+  const key = shownKey;
+  const loose = !local.top && local.videos.length === 1;
+  const fromFiles = [];
+  for (const { path, tag } of subtitleFilesFor(item.path, local.subtitles.map((s) => s.path), local.videos.map((v) => v.path), { loose })) {
+    const sub = local.subtitles.find((s) => s.path === path);
+    try {
+      const cues = parseSubtitles(decodeText(new Uint8Array(await (await fileOfItem(sub)).arrayBuffer())));
+      const described = describeSubtitle({ source: 'file', tag });
+      if (cues.length) fromFiles.push({ ...described, label: described.language ? described.label : sub.name, cues });
+    } catch { /* a file that cannot be read: the others still show */ }
+  }
+  const inside = await insideSubtitles(file, key);
+  if (shownKey !== key) return; // you chose another video meanwhile
+  let pref = null;
+  try {
+    pref = JSON.parse(recall('vr-subs') || 'null');
+  } catch { /* nothing remembered */ }
+  const langs = [pref && pref.lang, ...(navigator.languages || [])].map((l) => baseLanguage(l)).filter(Boolean);
+  const found = orderByLanguage([...fromFiles, ...inside.choices], [...new Set(langs)]);
+  numberSameLabels(found.map((c) => c.label)).forEach((l, i) => { found[i].label = l; });
+  tracks.subtitles.push(...found); // after a file you added by hand meanwhile, if any
+  subsNote = !inside.pictures ? ''
+    : `This video also holds ${inside.pictures === 1 ? 'a picture subtitle track' : `${inside.pictures} picture subtitle tracks`} (Blu-ray or DVD). ${inside.pictures === 1 ? 'It' : 'They'} cannot show: use a subtitle file.`;
+  setSubsNote();
+  renderTrackChoices();
+  if (subs.choice) return;
+  chooseSubtitle((pref && pref.lang && pickSubtitle(found, pref)) || (pref !== 'off' && fromFiles[0]) || null);
+}
+
+// Files from the picker. Several videos make a list; one video opens at once, as before. fromAll: the picker
+// showed every kind of file, so a file that is not a subtitle file is taken as a video.
+function addPicked(files, fromAll = false) {
+  const items = files.map((file) => ({ path: file.webkitRelativePath || file.name, name: file.name, size: file.size, date: file.lastModified, file }));
+  const subtitles = items.filter((x) => isSubtitleName(x.name));
+  const videos = items.filter((x) => !isSubtitleName(x.name) && (isVideoName(x.name) || x.file.type.startsWith('video/') || fromAll));
+  if (!videos.length && !subtitles.length) {
+    if (files.length) showStatus('None of these files is a video or a subtitle file.');
+    return;
+  }
+  if (local.top) Object.assign(local, { videos: [], subtitles: [], dir: '', top: '' }); // files chosen one by one replace a chosen folder
+  const merge = (have, more) => [...have.filter((h) => !more.some((m) => m.path === h.path)), ...more];
+  local.videos = merge(local.videos, videos);
+  local.subtitles = merge(local.subtitles, subtitles);
+  showStatus(local.videos.length ? '' : 'Choose the videos too: a subtitle file goes with a video.');
+  renderLocal();
+  renderLocalNote();
+  if (videos.length === 1) openLocal(videos[0]);
+}
+for (const id of ['pick', 'pick-any', 'pick-subs']) {
+  $(id).addEventListener('change', () => {
+    const files = [...$(id).files];
+    $(id).value = '';
+    addPicked(files, id === 'pick-any');
+  });
+}
+$('local-filter').addEventListener('input', renderLocal);
+
+// A whole folder, where the browser can give one. It is kept in the browser's store, so the next visit needs one
+// tap ("Open ... again"), or none when the browser still allows it.
+const canPickFolder = typeof window.showDirectoryPicker === 'function';
+async function useFolder(handle) {
+  const list = $('local-list');
+  $('local').hidden = false;
+  $('local-crumbs').replaceChildren();
+  list.textContent = 'Reading the folder...';
+  const found = await listPickedFolder(handle, { onProgress: (n) => { list.textContent = `Reading the folder... ${n} videos`; } });
+  Object.assign(local, { videos: found.videos, subtitles: found.subtitles, dir: '', top: handle.name });
+  selectedLocal = null;
+  $('local-filter').value = '';
+  $('open-last').hidden = true;
+  renderLocal();
+  renderLocalNote();
+  if (!found.videos.length) showStatus(`No video in the folder ${handle.name}.`);
+  else showStatus('');
+}
+if (canPickFolder) {
+  $('pick-folder').hidden = false;
+  $('pick-label').classList.remove('primary');
+  $('pick-note').textContent = 'Choose the folder that holds your videos. Wandless lists it with its subfolders, a search box and previews, and it finds the subtitle files by itself.';
+  $('pick-folder').addEventListener('click', async () => {
+    let handle;
+    try {
+      handle = await window.showDirectoryPicker({ id: 'wandless-videos', mode: 'read' });
+    } catch (err) {
+      if (err.name !== 'AbortError') showStatus(`This browser could not open its folder picker (${err.message}). Use Choose videos.`);
+      return; // AbortError: you closed the picker
+    }
+    kept.set('kept', 'folder', handle);
+    useFolder(handle).catch((err) => showStatus(`Cannot read the folder: ${err.message}`));
+  });
+  kept.get('kept', 'folder').then(async (handle) => {
+    if (!handle || local.videos.length) return;
+    const allowed = await handle.queryPermission({ mode: 'read' }).catch(() => 'denied');
+    if (allowed === 'granted') {
+      useFolder(handle).catch(() => {});
+      return;
+    }
+    $('open-last').textContent = `Open ${handle.name} again`;
+    $('open-last').hidden = false;
+    $('pick-folder').classList.remove('primary');
+    $('open-last').addEventListener('click', async () => {
+      const answer = await handle.requestPermission({ mode: 'read' }).catch(() => 'denied');
+      if (answer === 'granted') useFolder(handle).catch((err) => showStatus(`Cannot read the folder: ${err.message}`));
+      else showStatus(`The browser did not allow the folder ${handle.name}. Choose it again.`);
+    });
+  });
+}
+// What this browser can do, once per page load: the list above depends on it, and it differs between headsets.
+logEvent('page', { version: VERSION, folderChoice: canPickFolder, browser: (navigator.userAgent.match(/OculusBrowser\/[\d.]+|Chrome\/\d+/g) || []).join(' ') });
 
 // ---- tabs, VR buttons, start
 
@@ -1842,21 +2209,66 @@ $('debug').addEventListener('change', () => {
 setLayout(state.projection, state.stereo);
 renderSpeed();
 
-// Served by the laptop: show the library. A copy on the web, or a file on the headset: local files only.
-if (served) {
-  $('save-offline').hidden = false;
-  $('bookmark-tip').hidden = false;
-  fetch('/api/info', { credentials: 'same-origin' })
+// ---- this page's version, and a newer one
+
+// The laptop's own version and a release it found on GitHub (lib/update.js). A page that stayed open while the
+// laptop changed says so: the next line of help is "reload".
+const about = { laptop: '', newer: '' };
+function renderVersion() {
+  $('version').textContent = VERSION;
+  const notice = served ? versionNotice({ page: VERSION, laptop: about.laptop, newer: about.newer }) : '';
+  $('notice').textContent = notice;
+  $('notice').hidden = !notice;
+}
+renderVersion();
+
+function loadInfo() {
+  return fetch('/api/info', { credentials: 'same-origin' })
     .then((res) => res.json())
     .then((info) => {
       $('lock').hidden = !info.locked;
+      Object.assign(about, { laptop: info.version || '', newer: info.newer || '' });
+      renderVersion();
+      if (previewsOn === !!info.previews) return;
       previewsOn = !!info.previews;
       renderList();
     })
     .catch(() => {});
+}
+
+// A copy that is a file on the headset cannot know of a newer version by itself. It asks GitHub only when you
+// press the button: one request, with nothing about you or your videos in it.
+const SITE = REPO ? `https://${REPO.split('/')[0]}.github.io/${REPO.split('/')[1]}/` : '';
+$('check-version').addEventListener('click', async () => {
+  const out = $('check-result');
+  out.textContent = 'Asking GitHub...';
+  try {
+    const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
+    if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
+    const notice = versionNotice({ page: VERSION, newer: String((await res.json()).tag_name || '') });
+    out.textContent = notice
+      ? `${notice} To update it: with the laptop on, open the laptop's page on this headset and tap Download the player to this headset. With no laptop: open ${SITE} and tap Download this page to the headset.`
+      : `This copy is up to date (version ${VERSION}).`;
+  } catch (err) {
+    out.textContent = `Could not ask GitHub (${err.message}). Is the headset on a network?`;
+  }
+});
+
+// Served by the laptop: show the library. A copy on the web, or a file on the headset: local files only.
+if (served) {
+  $('save-offline').hidden = false;
+  $('bookmark-tip').hidden = false;
+  loadInfo();
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) loadInfo(); // you came back to this tab: the laptop may have a new version since
+  });
   loadLibrary();
 } else {
   $('tab-library').hidden = true;
   $('offline-note').hidden = false;
   showTab('headset');
+  if (location.protocol === 'file:' && REPO) {
+    $('copy-version').textContent = `This copy is version ${VERSION}. It is a file on this headset, so it does not update by itself.`;
+    $('copy-info').hidden = false;
+  }
 }

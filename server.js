@@ -193,6 +193,7 @@ export function createHandler({
   subtitleExtractor = null, // takes text subtitles out of videos (ffmpeg). null = only subtitle files
   ffmpeg = null, // decodes another audio track for the headset. null = only the track the browser plays itself
   logFile = stateDir ? path.join(stateDir, 'session-log.jsonl') : null, // the headset's gesture log
+  about = () => ({}), // what the page shows about this Wandless: { version, newer } (newer: a release that is out)
 }) {
   // Read again by handler.reloadAuth() when the control page saves a new passcode.
   // No passcode yet: everything stays locked, and the login page says to choose one on the laptop.
@@ -384,7 +385,7 @@ export function createHandler({
       });
     }
     if (p === '/api/info') {
-      return sendText(res, 200, JSON.stringify({ locked: password, previews: !!thumbnailer }), 'application/json');
+      return sendText(res, 200, JSON.stringify({ locked: password, previews: !!thumbnailer, ...about() }), 'application/json');
     }
     if (p.startsWith('/thumb/')) {
       if (!thumbnailer) return sendText(res, 404, 'Previews are off');
@@ -613,6 +614,7 @@ export async function main({ exe = null, here = HERE } = {}) {
   const app = await bind(() => startServer({
     folders: () => readFolders().folders, stateDir, port, httpPort, sessionHours, password: locked, appFile, thumbnailer, layoutProbe,
     trackProbe, subtitleExtractor, ffmpeg,
+    about: () => ({ version: APP.version, newer: updater.latest ? updater.latest.version : '' }), // asked per request, after the updater exists
     log: (line) => {
       if (line.startsWith('Connection from ')) {
         const ip = line.slice('Connection from '.length).replace(/^::ffff:/, '');
