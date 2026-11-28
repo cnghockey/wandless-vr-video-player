@@ -42,8 +42,9 @@ const ID = { EBML: 0x1a45dfa3, SEGMENT: 0x18538067, SEEKHEAD: 0x114d9b74, SEEK: 
 
 const HEADER = el(ID.EBML, el(0x4282, 'matroska'));
 
-function track({ number, type = 0x11, codec = 'S_TEXT/UTF8', language, ietf, name, forced, isDefault, hi, compression, encrypted }) {
-  const parts = [el(ID.NUMBER, uint(number)), el(ID.TYPE, uint(type)), el(ID.CODEC, codec)];
+function track({ number, type = 0x11, codec = 'S_TEXT/UTF8', language, ietf, name, forced, isDefault, hi, compression, encrypted, channels, wideType }) {
+  const parts = [el(ID.NUMBER, uint(number)), el(ID.TYPE, uint(type, wideType ? 2 : 0)), el(ID.CODEC, codec)];
+  if (channels !== undefined) parts.push(el(0xe1, el(0x9f, uint(channels))));
   if (language !== undefined) parts.push(el(ID.LANGUAGE, language));
   if (ietf !== undefined) parts.push(el(ID.LANGUAGE_IETF, ietf));
   if (name !== undefined) parts.push(el(ID.NAME, name));
@@ -73,9 +74,13 @@ const PICTURE = Buffer.alloc(300_000, 7); // one "video frame": far larger than 
 // clusters: [{ time, items: [{ track, rel, text | bytes, duration, simple }] }]. A video frame comes first in each.
 // index: 'exact' (each line with its place in its cluster), 'cluster' (the cluster only), 'none' (video only), false.
 // shift: the index names each cluster this many bytes too far (an index that does not fit the file).
-function mkv({ tracks, clusters, index = 'exact', scale = 1_000_000, live = false, lie = false, junk = false, shift = 0 }) {
+// crc: the track list starts with a CRC-32 of the rest of it, as ffmpeg writes it.
+function mkv({ tracks, clusters, index = 'exact', scale = 1_000_000, live = false, lie = false, junk = false, shift = 0, crc = false }) {
   const info = el(ID.INFO, el(ID.SCALE, uint(scale)));
-  const trackList = el(ID.TRACKS, ...(junk ? [el(ID.CRC, Buffer.alloc(4))] : []), track({ number: 1, type: 1, codec: 'V_TEST' }), ...tracks.map(track));
+  const entries = Buffer.concat([track({ number: 1, type: 1, codec: 'V_TEST' }), ...tracks.map(track)]);
+  const sum = Buffer.alloc(4);
+  sum.writeUInt32LE(zlib.crc32(entries));
+  const trackList = el(ID.TRACKS, ...(junk ? [el(ID.CRC, Buffer.alloc(4))] : crc ? [el(ID.CRC, sum)] : []), entries);
   const built = clusters.map(({ time, items }) => {
     const parts = [el(ID.TIME, uint(time)), simple(1, 0, PICTURE)];
     const places = [];
@@ -391,6 +396,55 @@ test('stopped() ends the work early', async () => {
   }
 });
 
+// ---- the audio tracks
+
+const SOUND = [
+  { number: 2, type: 2, codec: 'A_DTS', language: 'fre', channels: 6 },
+  { number: 3, type: 2, codec: 'A_EAC3', language: 'tam', name: 'www.example.io - [DD+ 5.1]', channels: 6 },
+  { number: 4, type: 2, codec: 'A_AAC', language: 'hin', channels: 2, wideType: true },
+  { number: 5, type: 2, codec: 'A_EAC3', ietf: 'en', channels: 6 },
+  { number: 6, codec: 'S_TEXT/UTF8', language: 'eng' },
+];
+const patched = (file, p) => Buffer.concat([file.subarray(0, p.at), Buffer.from(p.bytes), file.subarray(p.at + p.bytes.length)]);
+
+test('the audio tracks: language, name, channels, which ones play, and which one the browser plays by itself', async () => {
+  const { m } = await openFile(mkv({ tracks: SOUND, clusters: [] }));
+  assert.deepEqual(m.audio.map(({ number, codec, language, title, channels, playable, native }) => [number, codec, language, title, channels, playable, native]), [
+    [2, 'A_DTS', 'fre', '', 6, false, false],
+    [3, 'A_EAC3', 'tam', 'www.example.io - [DD+ 5.1]', 6, true, true],
+    [4, 'A_AAC', 'hin', '', 2, true, false],
+    [5, 'A_EAC3', 'en', '', 6, true, false],
+  ], 'the first track the browser can play is the one it plays');
+  assert.deepEqual(m.subtitles.map((s) => s.number), [6]);
+});
+
+test('onlyAudio: a few bytes of the track list change, and then the chosen track is the only audio track', async () => {
+  for (const crc of [false, true]) {
+    const file = mkv({ tracks: SOUND, clusters: STORY.map((c) => ({ ...c, items: c.items.filter((it) => it.track === 2).map((it) => ({ ...it, track: 6 })) })), crc });
+    const { m } = await openFile(file);
+    for (const keep of [3, 4, 5, 2]) {
+      const p = m.onlyAudio(keep);
+      assert.ok(p.at > 0 && p.bytes.length < 1000, 'the track list only');
+      const changed = [...p.bytes].map((x, i) => (x === file[p.at + i] ? -1 : i)).filter((i) => i >= 0);
+      assert.ok(changed.length >= 3 && changed.length <= 3 + 4, `${changed.length} bytes: three types and the CRC`);
+      const after = patched(file, p);
+      assert.equal(after.length, file.length, 'nothing in the file moves');
+      const again = (await openFile(after)).m;
+      assert.deepEqual(again.audio.map((a) => a.number), [keep], `only ${keep} is left`);
+      assert.deepEqual(again.subtitles.map((s) => s.number), [6], 'the other tracks stay');
+      const lines = await again.words([6]);
+      assert.deepEqual([lines.fromIndex, lines.cues.get(6)], [true, FRENCH], 'the index still fits the file');
+      if (crc) {
+        const list = after.subarray(p.at, p.at + p.bytes.length);
+        assert.equal(list[0], 0xbf, 'the CRC-32 comes first');
+        assert.equal(list.readUInt32LE(2), zlib.crc32(list.subarray(6)), 'the CRC-32 fits the changed list');
+      }
+    }
+    assert.equal(m.onlyAudio(6), null, 'a subtitle track is not an audio track');
+    assert.equal(m.onlyAudio(99), null);
+  }
+});
+
 const ffmpeg = findFfmpeg();
 test('a file that ffmpeg wrote: the same words as its subtitle files, found by the index', { skip: !ffmpeg && 'ffmpeg not found' }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vrp-mkv-'));
@@ -423,6 +477,36 @@ test('a file that ffmpeg wrote: the same words as its subtitle files, found by t
       assert.equal(fromIndex, !scan, 'ffmpeg lists every subtitle line in the index');
       near(cues.get(french), parseSubtitles(srt));
       near(cues.get(english), parseSubtitles(assFile));
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a file that ffmpeg wrote, with three audio tracks: after onlyAudio, ffmpeg itself hears the chosen one', { skip: !ffmpeg && 'ffmpeg not found' }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vrp-mkv-'));
+  const run = (args) => execFileSync(ffmpeg, ['-v', 'error', ...args], { windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const ffprobe = path.join(path.dirname(ffmpeg), path.basename(ffmpeg).replace(/ffmpeg/i, 'ffprobe'));
+  try {
+    const out = path.join(dir, 'three.mkv');
+    run(['-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=10:d=4', ...[300, 700, 1500].flatMap((f) => ['-f', 'lavfi', '-i', `sine=frequency=${f}:duration=4`]),
+      '-map', '0:v', '-map', '1:a', '-map', '2:a', '-map', '3:a', '-c:v', 'libx264', '-preset', 'veryfast', '-c:a', 'aac',
+      '-metadata:s:a:0', 'language=tam', '-metadata:s:a:1', 'language=hin', '-metadata:s:a:2', 'language=eng', out]);
+    const file = fs.readFileSync(out);
+    const { m } = await openFile(file);
+    assert.deepEqual(m.audio.map((a) => [a.language, a.native]), [['tam', true], ['hin', false], ['eng', false]]);
+    const sound = (f, k) => run(['-i', f, '-map', `0:a:${k}`, '-f', 'md5', '-']).trim();
+    for (const [k, a] of m.audio.entries()) {
+      const p = m.onlyAudio(a.number);
+      if (!k) assert.equal(p.bytes[0], 0xbf, 'ffmpeg writes a CRC-32 first in the track list: this file checks it');
+      const changed = path.join(dir, `only-${k}.mkv`);
+      fs.writeFileSync(changed, patched(file, p));
+      const streams = execFileSync(ffprobe, ['-v', 'warning', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', changed],
+        { windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+      assert.deepEqual(streams.trim().split(/\r?\n/), ['video', 'audio'], 'one audio stream');
+      const warnings = execFileSync(ffprobe, ['-v', 'warning', '-i', changed], { windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+      assert.ok(!/crc/i.test(warnings), `no CRC warning: ${warnings}`);
+      assert.equal(sound(changed, 0), sound(out, k), `the audio of the copy is track ${k} of the file`);
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

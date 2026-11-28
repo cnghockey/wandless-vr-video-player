@@ -1164,6 +1164,19 @@ export function cuesToSrt(cues) {
   return cues.map(([start, end, text], i) => `${i + 1}\r\n${time(start)} --> ${time(end)}\r\n${text.replace(/\r?\n/g, '\r\n')}\r\n`).join('\r\n');
 }
 
+// A track title without the name of the site that shared the file, and without brackets:
+// "www.example-site.io - [DD+ 5.1 - 192Kbps]" -> "DD+ 5.1 - 192Kbps".
+const SITE = /\b(?:www\.[\w-]+(?:\.[a-z]{2,6})+|[\w-]+\.(?:io|com|net|org|ws|xyz|mx|to|tf|fi|dad|lol|vip|cc|nz|ph|am|li|ag|su))\b/gi;
+export const cleanTitle = (title) => String(title || '').replace(SITE, ' ').replace(/[[\]{}]/g, ' ')
+  .replace(/^[\s\-–—|:·.,]+|[\s\-–—|:·.,]+$/g, '').replace(/\s{2,}/g, ' ');
+
+// The label of a track: its title when the title names the language ("English SDH"), else the language and the
+// title ("Spanish · Latin America"). A title that is only the language, in capitals or not, gives the language.
+function trackName(lang, title) {
+  if (lang && title.toLowerCase() === lang.toLowerCase()) return lang;
+  return title && (!lang || title.toLowerCase().includes(lang.toLowerCase())) ? title : [lang, title].filter(Boolean).join(' · ');
+}
+
 // A subtitle choice for the menu: its language, its flags, and a label people read ("English (SDH)").
 // s: from the laptop: { source: 'video', language, title, forced, hi } or { source: 'file', tag }.
 export function describeSubtitle(s) {
@@ -1172,8 +1185,8 @@ export function describeSubtitle(s) {
   const hi = !!(s.hi || fromTag.hi);
   const forced = !!(s.forced || fromTag.forced);
   const lang = languageName(language);
-  const title = (s.title || '').trim() || fromTag.extra;
-  let label = title && (!lang || title.toLowerCase().includes(lang.toLowerCase())) ? title : [lang, title].filter(Boolean).join(' · ');
+  const title = cleanTitle(s.title) || fromTag.extra;
+  let label = trackName(lang, title);
   if (!label) label = s.source === 'file' ? 'Subtitle file' : 'Subtitles';
   if (forced && !/forced/i.test(label)) label += ' (forced)';
   if (hi && !/sdh|hearing|\bcc\b|\bhi\b/i.test(label)) label += ' (SDH)';
@@ -1184,9 +1197,7 @@ const CHANNELS = { 1: 'mono', 2: 'stereo', 6: '5.1', 7: '6.1', 8: '7.1' };
 // An audio track for the menu: "English · 5.1", "French · stereo", "Commentary · stereo".
 export function audioLabel(a, i = 0) {
   const lang = languageName(a.language);
-  const title = (a.title || '').trim();
-  const name = (title && (!lang || title.toLowerCase().includes(lang.toLowerCase())) ? title : [lang, title].filter(Boolean).join(' · '))
-    || `Track ${i + 1}`;
+  const name = trackName(lang, cleanTitle(a.title)) || `Track ${i + 1}`;
   const ch = CHANNELS[a.channels] || (a.channels ? `${a.channels} ch` : '');
   return ch && !name.includes(ch) ? `${name} · ${ch}` : name;
 }
@@ -1308,4 +1319,24 @@ export async function listPickedFolder(dir, { maxFiles = 5000, maxDepth = 6, onP
   await walk(dir, '', 0);
   const byPath = (a, b) => a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: 'base' });
   return { videos: videos.sort(byPath), subtitles: subtitles.sort(byPath) };
+}
+
+// The subtitle files nearest to a video first, for a list to choose from: the ones its rules give it
+// (subtitleFilesFor), then the ones in its folder or below it, then the ones whose name starts with more of the
+// video's name ("Show.S01E02.en.srt" before "Show.S01E01.en.srt" for "Show.S01E02.mkv"), then by name.
+export function rankSubtitleFiles(videoPath, paths, videoPaths = [videoPath]) {
+  const mine = new Set(subtitleFilesFor(videoPath, paths, videoPaths).map((s) => s.path));
+  const dir = folderOf(videoPath);
+  const words = (p) => fileOf(p).replace(/\.[^.]+$/, '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const video = words(videoPath);
+  const shared = (p) => {
+    const w = words(p);
+    let n = 0;
+    while (n < w.length && n < video.length && w[n] === video[n]) n++;
+    return n;
+  };
+  const near = (p) => (!dir || folderOf(p) === dir || p.startsWith(`${dir}/`) ? 1 : 0);
+  return paths.map((p) => ({ p, mine: mine.has(p) ? 1 : 0, near: near(p), shared: shared(p) }))
+    .sort((a, b) => b.mine - a.mine || b.near - a.near || b.shared - a.shared || byName(a.p, b.p))
+    .map((x) => x.p);
 }

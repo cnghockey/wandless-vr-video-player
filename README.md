@@ -221,10 +221,22 @@ so the picker is the one step the page cannot replace. After it, the page does t
   reads them from the file: from the file's index when it lists the subtitle lines (a few small reads), else by a
   walk through the whole file (it reads the file once; the video's page shows the progress). Picture subtitles
   (Blu-ray, DVD) cannot show, and the video's page says so. Subtitles inside an MP4 file still need the laptop.
+- **Audio tracks of an MKV video.** The browser plays the first audio track it can play, and a page cannot make it
+  play another. So, for another track, the page plays a copy of the file in which that track is the only audio track:
+  the same file with a few bytes of its track list changed (each other audio track gets a type that players leave
+  out; its CRC-32 is made again). The copy is a Blob made of slices of the file: nothing is copied or written.
+  `onlyAudio()` in `public/mkv.js`; ffmpeg decodes the chosen track from such a copy (a test, and a real
+  four-language file checked by hand), and desktop Edge plays it (a test page measures the sound). Your language
+  stays for the next video. DTS and TrueHD tracks are not offered: the headset cannot play them. An MP4 on the
+  headset has no audio choice yet.
 - **Subtitle files.** Tap **Add subtitle files** and pick them all. Each one goes to the video with the same name
   (`Film.mkv`, `Film.en.srt`), by the laptop's rules (`subtitleFilesFor()` in `public/core.js`; a test compares both
   on the same folder). A line under the list counts the files that found no video. For those: open the video, then
   **Add a file**.
+- **Add a file** on the video's page shows a list of subtitle files only: the ones of the chosen folder, the
+  closest to the video first (`rankSubtitleFiles()`). With no folder, the page asks for the folder that holds the
+  subtitles. The browser's own picker cannot keep to subtitle files on a Quest (Chromium on Android filters only
+  pictures, videos and sound), so it is the last way: **From all files...**.
 - **A folder.** `showDirectoryPicker()` is asked only where the browser has it. The page then lists the folder with
   its subfolders, finds the subtitle files in it (also in `Subs`), and keeps the folder in the browser's store: the
   next visit shows it at once, or after one tap on **Open ... again**. Proven in desktop Edge. Not proven on a Quest:
@@ -436,7 +448,11 @@ also logs how far below your line of sight the hand was (`below`, degrees) and h
 the line between "in view" and "low" can be moved from facts. A look-away close logs how far you looked (`deg`).
 Each time a hand comes into the picture, the log says why and where the hand was (`hand-shown`). The first line of a
 session holds the version of the page. Each time the page loads, one line (`page`) holds its version, the browser's
-version (`OculusBrowser/...`, `Chrome/...`), and whether the browser can give a whole folder (`folderChoice`).
+version (`OculusBrowser/...`, `Chrome/...`), whether the browser can give a whole folder (`folderChoice`), and
+whether it has its own audio track switch (`audioTracks`). For a video on the headset (when the laptop serves the
+page), `headset-video` holds its kind (`mkv`, `mp4`), its size and the codecs of its tracks, `subtitles-read` how its
+subtitles were read (from the index or the whole file, the time, the number of lines, or the error), and
+`subtitle-file` the size of a subtitle file you add and the lines found in it.
 The swipe `speed` is a peak over single frames (a median of 7 m/s, more than a hand can do): use the distance.
 It holds no video names.
 It is there to tune the gestures from facts, not from memory. The file starts again
@@ -511,7 +527,7 @@ at its last change (2026-08-06).
 | Without the PC | A copy on the web, with no install; the player saved on the headset as one file, with its own list of the headset's videos (search, previews, a whole folder where the browser gives one); videos downloadable to the headset | No |
 | Library | Several folders, subfolders, search, previews; order by name, date or size | One media folder, thumbnails, an in-VR scene picker; order by title or length |
 | Subtitles | Files next to the video or in a `Subs` folder, and the text subtitles inside the video (also for an MKV stored on the headset, with no PC); Earlier / Later in VR | None found in its code |
-| Audio tracks | Any track of the file: the laptop sends it in time with the video | None found in its code (the browser's own track only) |
+| Audio tracks | Any track of the file: the laptop sends it in time with the video. For an MKV stored on the headset, the page plays the file with the chosen track | None found in its code (the browser's own track only) |
 | Speed | − / + in 0.05 steps (0.5× to 3×), presets 1× to 2×, kept for the next video | One button: 0.5, 0.75, 1, 1.25, 1.5, 2×, kept |
 | Other | Gesture log for tuning | DeoVR-compatible library feed, per-file settings saved from the headset, chapters, a voice assistant, a faststart check |
 
@@ -520,7 +536,7 @@ at its last change (2026-08-06).
 A chroma key for a real green screen (uneven, with shadows: the cut here is for even filled backgrounds), a cut for
 fisheye videos with a filled background, a lens-exact MKX200 / VRCA220 model (they use the equidistant model at their
 angle), VR360, controller input, resume position, a password on the offline copy, picture subtitles (DVD, Blu-ray),
-the subtitles inside an MP4 stored on the headset, another audio track for a video stored on the headset,
+the subtitles inside an MP4 stored on the headset, another audio track for an MP4 stored on the headset,
 subtitle size and colour settings, a library you browse inside VR, settings kept per video (zoom, position), chapters,
 a warning for a file that starts slowly (its index at the end), and an on-the-fly conversion for files the headset cannot
 play (DTS sound; MKV, if the Quest does not play it). For `Wandless.exe`: a code signature (without one, SmartScreen warns

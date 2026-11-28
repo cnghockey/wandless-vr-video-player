@@ -170,7 +170,8 @@ With a VR180 video, they show in front of you, a little low.
   the page reads the file: a moment for most files, longer for a few (the page shows the progress).
 - Subtitle files: on the **This headset** tab, tap **Add subtitle files** and pick them all in one go. Each one goes
   to the video with the same name (`Film.mkv` and `Film.en.srt`). A file with another name: open the video, then tap
-  **Add a file**.
+  **Add a file**. It shows the subtitle files of your folder, the closest to the video first. With no folder, it
+  asks for the folder that holds the subtitles.
 - Picture subtitles cannot show. Subtitles inside an MP4 video work only from the PC.
 
 **To take a PC video's subtitles to the headset:** on the video's page, choose the subtitles, then tap **Download these
@@ -179,6 +180,9 @@ subtitles too**. They get the video's name, so you find them next to it.
 **Audio tracks.** For a video with more than one audio track, choose the language on the video's page or on the
 **Audio** page of the menu. For another track than the video's own, the laptop sends that track as a second sound
 stream, kept in time with the picture. The laptop needs ffmpeg for this.
+
+An MKV video stored on the headset has the same choice. Changing the track takes a moment: the video starts again at
+the same place. Your language stays for the next video. A DTS track is not offered: the headset cannot play it.
 
 ## 9. Passthrough (see your room)
 

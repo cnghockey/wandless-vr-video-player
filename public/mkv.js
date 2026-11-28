@@ -17,11 +17,17 @@ const ID = {
   ENCODINGS: 0x6d80, ENCODING: 0x6240, ENC_SCOPE: 0x5032, ENC_TYPE: 0x5033, COMPRESSION: 0x5034, ALGO: 0x4254,
   SETTINGS: 0x4255, CLUSTER: 0x1f43b675, TIME: 0xe7, SIMPLE: 0xa3, GROUP: 0xa0, BLOCK: 0xa1, DURATION: 0x9b,
   CUES: 0x1c53bb6b, POINT: 0xbb, CUE_TIME: 0xb3, POSITIONS: 0xb7, CUE_TRACK: 0xf7, CUE_CLUSTER: 0xf1, CUE_REL: 0xf0,
-  CUE_DURATION: 0xb2, TAGS: 0x1254c367, ATTACHMENTS: 0x1941a469, CHAPTERS: 0x1043a770,
+  CUE_DURATION: 0xb2, TAGS: 0x1254c367, ATTACHMENTS: 0x1941a469, CHAPTERS: 0x1043a770, AUDIO: 0xe1, CHANNELS: 0x9f,
+  CRC: 0xbf,
 };
 // What can follow a cluster. A cluster of unknown size (a recorded live stream) ends where one of these starts.
 const TOP_LEVEL = new Set([ID.SEEKHEAD, ID.INFO, ID.TRACKS, ID.CLUSTER, ID.CUES, ID.TAGS, ID.ATTACHMENTS, ID.CHAPTERS]);
+const AUDIO_TRACK = 0x02;
 const SUBTITLE_TRACK = 0x11;
+// A track type that players leave out ("logo" in the format; ffmpeg, and so the browser, skips the track).
+const SKIPPED_TRACK = 0x10;
+// Sound the headset browser cannot play (README: DTS does not play). Such a track is listed, not offered.
+const NOT_PLAYABLE = /^A_(DTS|TRUEHD|MLP|REAL|QUICKTIME|MS\/ACM)/;
 // Subtitles stored as words. Picture subtitles (S_HDMV/PGS, S_VOBSUB, S_DVBSUB) cannot show.
 const ASS = new Set(['S_TEXT/ASS', 'S_TEXT/SSA', 'S_ASS', 'S_SSA']);
 const VTT_WITH_HEADER = new Set(['D_WEBVTT/SUBTITLES', 'D_WEBVTT/CAPTIONS', 'D_WEBVTT/DESCRIPTIONS']);
@@ -75,7 +81,7 @@ function* children(b, start = 0, end = b.length) {
     if (!size) return;
     const data = p + id.length + size.length;
     const stop = size.value < 0 ? end : Math.min(end, data + size.value);
-    yield { id: id.value, data, end: stop };
+    yield { id: id.value, start: p, data, end: stop };
     p = stop;
   }
 }
@@ -113,12 +119,17 @@ function readTracks(b) {
   for (const entry of children(b)) {
     if (entry.id !== ID.ENTRY) continue;
     // The format's own defaults: a track with no language is English, and it is a default track.
-    const t = { number: 0, type: 0, codec: '', language: 'eng', title: '', default: true, forced: false, hi: false, compression: null, readable: true };
+    // typeAt: where the track's type is, in b (-1: not written), so the type can be changed in place.
+    const t = { number: 0, type: 0, codec: '', language: 'eng', title: '', default: true, forced: false, hi: false, compression: null, readable: true,
+      channels: 0, typeAt: -1, typeLength: 0 };
     let ietf = '';
     for (const c of children(b, entry.data, entry.end)) {
       const v = b.subarray(c.data, c.end);
       if (c.id === ID.NUMBER) t.number = uint(v);
-      else if (c.id === ID.TYPE) t.type = uint(v);
+      else if (c.id === ID.TYPE) Object.assign(t, { type: uint(v), typeAt: c.data, typeLength: c.end - c.data });
+      else if (c.id === ID.AUDIO) {
+        for (const a of children(b, c.data, c.end)) if (a.id === ID.CHANNELS) t.channels = uint(b.subarray(a.data, a.end));
+      }
       else if (c.id === ID.CODEC) t.codec = text(v);
       else if (c.id === ID.LANGUAGE) t.language = text(v);
       else if (c.id === ID.LANGUAGE_IETF) ietf = text(v);
@@ -199,6 +210,21 @@ function blockElement(b) {
   return block && { ...block, duration };
 }
 
+let crcTable = null;
+function crc32(parts) {
+  if (!crcTable) {
+    crcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      crcTable[n] = c >>> 0;
+    }
+  }
+  let c = 0xffffffff;
+  for (const part of parts) for (const x of part) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
 async function unpack(bytes, compression) {
   if (!compression) return bytes;
   if (compression.prefix) {
@@ -224,6 +250,8 @@ function wordsOf(codec, raw) {
 }
 
 // Opens a Matroska file. Returns null when the bytes are not one, else:
+//   audio: [{ number, codec, language, title, default, channels, playable, native }]. native: the track the
+//     browser plays by itself. onlyAudio(number): the bytes to change so that the browser plays that track instead.
 //   subtitles: [{ number, codec, language, title, default, forced, hi, text }]. text = false: picture subtitles,
 //     or a packing this reader does not know. They are listed so the page can say why they do not show.
 //   words(numbers, { onProgress, stopped, scan, indexOnly }): the lines of those tracks,
@@ -262,6 +290,12 @@ export async function openMkv(read, size, { readMany = null } = {}) {
   const seek = {}; // where the other parts are, from the file's own table
   let scale = 1_000_000; // nanoseconds per time unit
   let tracks = null;
+  let trackList = null; // { at: where its data starts in the file, bytes }
+  const keepTracks = (h, b) => {
+    if (!b) return;
+    tracks = readTracks(b);
+    trackList = { at: h.data, bytes: b };
+  };
   let cuesAt = 0;
   let firstCluster = 0;
   const readInfo = (b) => {
@@ -292,10 +326,7 @@ export async function openMkv(read, size, { readMany = null } = {}) {
       const b = await whole(e);
       if (b) readInfo(b);
       seenInfo = true;
-    } else if (e.id === ID.TRACKS) {
-      const b = await whole(e);
-      if (b) tracks = readTracks(b);
-    } else if (e.id === ID.CUES) cuesAt = p;
+    } else if (e.id === ID.TRACKS) keepTracks(e, await whole(e)); else if (e.id === ID.CUES) cuesAt = p;
     p = e.end;
   }
   const part = async (id) => {
@@ -303,8 +334,8 @@ export async function openMkv(read, size, { readMany = null } = {}) {
     return h && h.id === id ? h : null;
   };
   if (!tracks) {
-    const b = await whole(await part(ID.TRACKS));
-    if (b) tracks = readTracks(b);
+    const h = await part(ID.TRACKS);
+    keepTracks(h, await whole(h));
   }
   if (!tracks) return null;
   if (!seenInfo) {
@@ -313,6 +344,34 @@ export async function openMkv(read, size, { readMany = null } = {}) {
   }
   if (!cuesAt && (await part(ID.CUES))) cuesAt = seek[ID.CUES];
   const seconds = (units) => (units * scale) / 1e9;
+
+  const sounds = tracks.filter((t) => t.type === AUDIO_TRACK && t.number > 0);
+  // The browser plays the first audio track it can play (lib/tracks.js says the same for the laptop's videos).
+  const audio = sounds.map(({ number, codec, language, title, default: d, channels }) => (
+    { number, codec, language, title, default: d, channels, playable: !NOT_PLAYABLE.test(codec) }));
+  const played = audio.find((a) => a.playable);
+  for (const a of audio) a.native = a === played;
+
+  // The track list with `number` as its only audio track: every other audio track gets a type that players leave
+  // out. The same length, so nothing else in the file moves; its CRC-32, when it has one, is made again.
+  // Returns { at, bytes }: the file with these bytes at `at` plays that track. null: it cannot be done.
+  function onlyAudio(number) {
+    const keep = sounds.find((t) => t.number === number);
+    if (!keep || !trackList) return null;
+    const b = trackList.bytes.slice();
+    for (const t of sounds) {
+      if (t === keep) continue;
+      if (t.typeAt < 0 || t.typeLength < 1 || t.typeLength > 8) return null;
+      b.fill(0, t.typeAt, t.typeAt + t.typeLength);
+      b[t.typeAt + t.typeLength - 1] = SKIPPED_TRACK;
+    }
+    const crc = [...children(b)].find((c) => c.id === ID.CRC && c.end - c.data === 4);
+    if (crc) {
+      const sum = crc32([b.subarray(0, crc.start), b.subarray(crc.end)]); // all of the list but the CRC element
+      for (let k = 0; k < 4; k++) b[crc.data + k] = (sum >>> (8 * k)) & 0xff; // stored little-endian
+    }
+    return { at: trackList.at, bytes: b };
+  }
 
   const listed = tracks.filter((t) => t.type === SUBTITLE_TRACK && t.number > 0);
   const subtitles = listed.map(({ number, codec, language, title, default: d, forced, hi, readable }) => (
@@ -460,5 +519,5 @@ export async function openMkv(read, size, { readMany = null } = {}) {
     return { cues, fromIndex: indexed };
   }
 
-  return { subtitles, words };
+  return { subtitles, words, audio, onlyAudio };
 }

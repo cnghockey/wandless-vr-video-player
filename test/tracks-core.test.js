@@ -147,6 +147,18 @@ test('describeSubtitle and audioLabel: labels people read', () => {
   assert.deepEqual(numberSameLabels(['English', 'French', 'English', 'English']), ['English', 'French', 'English 2', 'English 3']);
 });
 
+test('the name of the site that shared a file is not part of a label', () => {
+  // The tracks of a real file: four languages, the same title on each.
+  assert.equal(audioLabel({ language: 'tam', channels: 6, title: 'www.example-site.io - [DD+ 5.1 - 192Kbps]' }), 'Tamil · DD+ 5.1 - 192Kbps');
+  assert.equal(audioLabel({ language: 'en', channels: 6, title: 'www.example-site.io - [DD+ 5.1 - 192Kbps]' }), 'English · DD+ 5.1 - 192Kbps');
+  assert.equal(describeSubtitle({ source: 'video', language: 'en', title: 'www.example-site.io - [ENGLISH]' }).label, 'English');
+  assert.equal(audioLabel({ language: 'eng', channels: 2, title: 'YTS.MX' }), 'English · stereo', 'a title that is only a site name');
+  assert.equal(audioLabel({ language: 'eng', channels: 6, title: 'www.example.co.uk' }), 'English · 5.1');
+  for (const title of ['Commentary', 'Director.Commentary', 'Dolby Atmos', 'AD (audio description)', 'Signs & Songs', 'English.SDH', 'DD+ 5.1']) {
+    assert.equal(audioLabel({ language: 'fre', channels: 0, title }), `French · ${title}`, `"${title}" stays`);
+  }
+});
+
 test('orderByLanguage and pickSubtitle: your languages first, a remembered choice comes back', () => {
   const subs = ['spa', 'eng', 'fre', 'eng'].map((language, i) => describeSubtitle({ source: 'video', language, title: '', hi: i === 3 }));
   assert.deepEqual(orderByLanguage(subs, ['fr', 'en']).map((s) => s.label), ['French', 'English', 'English (SDH)', 'Spanish']);

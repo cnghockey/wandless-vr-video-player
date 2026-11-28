@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { isVideoName, isSubtitleName, subtitleFilesFor, listPickedFolder } from '../public/core.js';
+import { isVideoName, isSubtitleName, subtitleFilesFor, listPickedFolder, rankSubtitleFiles } from '../public/core.js';
 import { VIDEO_TYPES, scanLibrary } from '../lib/library.js';
 import { SUBTITLE_FILES, findSubtitleFiles } from '../lib/tracks.js';
 
@@ -121,4 +121,19 @@ test('a chosen folder stops at the same limits as the laptop\'s scan', async () 
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('the list of subtitle files to choose from: the files of the video first, then its folder, then the closest name', () => {
+  const paths = [
+    'Other Show/x.srt', 'Season 1/Show.S01E01.1080p.en.srt', 'Season 1/Show.S01E02.1080p.fr.srt', 'Season 1/notes.srt',
+    'Season 1/Subs/Show.S01E02.1080p/2_English.srt', 'Show.S01E02.1080p.WEB.srt', 'a.srt',
+  ];
+  const videos = ['Season 1/Show.S01E01.1080p.mkv', 'Season 1/Show.S01E02.1080p.mkv'];
+  assert.deepEqual(rankSubtitleFiles('Season 1/Show.S01E02.1080p.mkv', paths, videos), [
+    'Season 1/Show.S01E02.1080p.fr.srt', 'Season 1/Subs/Show.S01E02.1080p/2_English.srt', // its own
+    'Season 1/Show.S01E01.1080p.en.srt', 'Season 1/notes.srt', // its folder: the closer name first
+    'Show.S01E02.1080p.WEB.srt', 'a.srt', 'Other Show/x.srt', // elsewhere: the closer name first, then by path
+  ]);
+  assert.deepEqual(rankSubtitleFiles('Film.mkv', ['b.srt', 'Film.en.srt', 'a.srt']), ['Film.en.srt', 'a.srt', 'b.srt'], 'files chosen one by one');
+  assert.deepEqual(rankSubtitleFiles('Film.mkv', []), []);
 });

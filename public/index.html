@@ -290,10 +290,16 @@
         <span class="label">Audio</span>
         <select id="audio" aria-label="Audio track"></select>
       </div>
+      <p id="audio-note" class="tip" hidden></p>
       <div class="setting" id="subs-row" hidden>
         <span class="label">Subtitles</span>
         <select id="subs" aria-label="Subtitles"></select>
-        <label class="button small" id="subs-file-row" hidden>Add a file <input id="subs-file" type="file" accept=".srt,.vtt,.ass,.ssa"></label>
+        <button type="button" class="small" id="subs-add" hidden>Add a file</button>
+        <input id="subs-file" type="file" accept=".srt,.vtt,.ass,.ssa" hidden>
+      </div>
+      <div class="setting" id="subs-known-row" hidden>
+        <span class="label"></span>
+        <select id="subs-known" aria-label="Subtitle files"></select>
       </div>
       <p id="subs-note" class="tip" hidden></p>
       <div class="setting">
