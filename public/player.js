@@ -8,7 +8,7 @@ import {
   dragAngles, inGestureZone, SwipeDetector, flickSeconds, skipLabel, DoublePinch, HandsTogether, PRAYER_LOW_ANGLE, SEE_THROUGH, listFolder, parentDir,
   SPEED_PRESETS, SPEED_MIN, SPEED_MAX, clampSpeed, stepSpeed, formatSpeed, compareBy, formatSize, cueText, wrapLines, decodeText,
   parseSubtitles, describeSubtitle, audioLabel, numberSameLabels, orderByLanguage, pickSubtitle, baseLanguage, syncAudio,
-  readFrames, keyCbCr, CUT_WIDTH, colourName, subtitleTag, AwayGuard, isVideoName, isSubtitleName, subtitleFilesFor, listPickedFolder,
+  readPictures, PICTURE_W, PICTURE_H, keyCbCr, keyBrightness, namesPassthrough, CUT_WIDTH, colourName, subtitleTag, AwayGuard, isVideoName, isSubtitleName, subtitleFilesFor, listPickedFolder,
   rankSubtitleFiles,
 } from './core.js';
 import { openMkv } from './mkv.js';
@@ -38,6 +38,7 @@ const state = {
   fov: FISHEYE_FOV, // fisheye only: the lens angle, degrees
   alpha: false, // fisheye only: a passthrough video with its cut-out mask packed in the red corners
   background: null, // a passthrough video with a filled background, cut in your room: { kind, rgb, edge } (core.js)
+  swap: false, // the file has the right eye's picture first: each eye gets the other picture (eyeOrder() in core.js)
 };
 
 // ------------------------------------------------------------------ video + renderer
@@ -101,9 +102,10 @@ const curved = (region) => (state.projection === 'fisheye'
 
 // A passthrough video's mask: on (1) it cuts the picture out, so the room shows round the person. Both eyes share it.
 const packedOn = { value: 0 };
-// A filled background, cut in your room: mode 0 = off, 1 = a colour, 2 = black. cbcr: the colour's CbCr.
-// range: where the soft cut starts and ends (a CbCr distance, or a brightness).
-const cut = { mode: { value: 0 }, cbcr: { value: new THREE.Vector2() }, range: { value: new THREE.Vector2() } };
+// A filled background, cut in your room: mode 0 = off, 1 = a colour, 2 = black, 3 = a dull fill (colour and, at half
+// weight, brightness: backgroundKeep() in core.js). cbcr and y: the fill's CbCr and brightness.
+// range: where the soft cut starts and ends (a CbCr distance, a brightness, or the dull distance).
+const cut = { mode: { value: 0 }, cbcr: { value: new THREE.Vector2() }, y: { value: 0 }, range: { value: new THREE.Vector2() } };
 
 // Teach a picture material its cut-outs: the mask from the red corners (packedAlphaAt() in core.js), or a filled
 // background (backgroundKeep() in core.js: the same sums, on the colour as filmed).
@@ -114,6 +116,7 @@ function readCutOut(material, eye, region) {
     shader.uniforms.uRegion = { value: new THREE.Vector4(region.u0, region.v0, region.du, region.dv) };
     shader.uniforms.uCut = cut.mode;
     shader.uniforms.uCutCbCr = cut.cbcr;
+    shader.uniforms.uCutY = cut.y;
     shader.uniforms.uCutRange = cut.range;
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
@@ -122,6 +125,7 @@ uniform float uRightEye;
 uniform vec4 uRegion;
 uniform float uCut;
 uniform vec2 uCutCbCr;
+uniform float uCutY;
 uniform vec2 uCutRange;`)
       .replace('#include <map_fragment>', `#include <map_fragment>
 if (uPacked > 0.5) {
@@ -133,9 +137,9 @@ if (uPacked > 0.5) {
 }
 if (uCut > 0.5) {
   vec3 s = sRGBTransferOETF(vec4(diffuseColor.rgb, 1.0)).rgb; // the colour as filmed, 0..1
-  float far = uCut < 1.5
-    ? distance(vec2(-0.1687 * s.r - 0.3313 * s.g + 0.5 * s.b, 0.5 * s.r - 0.4187 * s.g - 0.0813 * s.b), uCutCbCr)
-    : dot(s, vec3(0.2126, 0.7152, 0.0722));
+  vec2 c = vec2(-0.1687 * s.r - 0.3313 * s.g + 0.5 * s.b, 0.5 * s.r - 0.4187 * s.g - 0.0813 * s.b);
+  float y = dot(s, vec3(0.2126, 0.7152, 0.0722));
+  float far = uCut < 1.5 ? distance(c, uCutCbCr) : uCut < 2.5 ? y : length(vec3(c - uCutCbCr, 0.5 * (y - uCutY)));
   if (uCut < 1.5) {
     // the person's edge: take out the background colour's tint (grey near the cut, none past it)
     float tint = 1.0 - smoothstep(uCutRange.x, uCutRange.y + 0.08, far);
@@ -153,7 +157,8 @@ function rebuild() {
     ? [{ eye: 'left', layer: 0 }]
     : [{ eye: 'left', layer: 1 }, { eye: 'right', layer: 2 }];
   for (const { eye, layer } of eyes) {
-    const region = eyeRegion(state.stereo, eye);
+    const source = state.swap && state.stereo !== 'mono' ? (eye === 'left' ? 'right' : 'left') : eye; // the picture this eye gets
+    const region = eyeRegion(state.stereo, source);
     let geometry;
     if (state.projection !== 'flat') {
       const g = curved(region);
@@ -167,7 +172,7 @@ function rebuild() {
     }
     // transparent: so a VR180 picture can be see-through in passthrough. At opacity 1 it looks the same as solid.
     const material = new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, toneMapped: false, depthWrite: false, transparent: true });
-    readCutOut(material, eye, region);
+    readCutOut(material, source, region);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.layers.set(layer);
     mesh.frustumCulled = false;
@@ -188,9 +193,10 @@ function applyRoom() {
   roomCover.visible = state.passthrough && !state.roomOn;
   packedOn.value = roomShows && state.alpha && state.projection === 'fisheye' ? 1 : 0;
   const bg = roomShows && !packedOn.value ? state.background : null;
-  cut.mode.value = bg ? (bg.kind === 'black' ? 2 : 1) : 0;
+  cut.mode.value = bg ? { black: 2, dull: 3 }[bg.kind] || 1 : 0;
   if (bg) {
     cut.cbcr.value.set(...keyCbCr(bg.rgb));
+    cut.y.value = keyBrightness(bg.rgb);
     cut.range.value.set(bg.edge, bg.edge + CUT_WIDTH[bg.kind]);
   }
   const seeThrough = roomShows && state.projection !== 'flat' && !packedOn.value && !cut.mode.value;
@@ -336,7 +342,7 @@ function showToast(text, now) {
 // audioChoice: the audio track that plays. nativeSure: false when the browser may play another track by itself.
 const tracks = { audio: [], subtitles: [], nativeSure: true, audioChoice: null };
 // The subtitles: the choice (null = off), its cues, the timing change in seconds (+ = later), the words drawn now.
-const subs = { choice: null, cues: [], loading: false, delay: 0, shown: '' };
+const subs = { choice: null, cues: [], loading: false, progress: 0, delay: 0, shown: '' }; // progress: a walk through the file, 0..1
 
 const SUB_W = 1280;
 const SUB_H = 256;
@@ -508,7 +514,8 @@ function mainExtras() {
 }
 
 const currentLayout = () => panelLayout(menu.page, { extras: mainExtras(), count: menuChoices().length, start: menu.start });
-const subtitleName = () => (subs.loading ? 'Loading...' : subs.choice ? subs.choice.label : 'Off');
+const subtitleName = () => (subs.loading ? (subs.progress ? `Reading ${Math.round(subs.progress * 100)} %` : 'Loading...')
+  : subs.choice ? subs.choice.label : 'Off');
 
 // A label with a line break is drawn on two lines.
 function labelFor(id) {
@@ -525,6 +532,7 @@ function labelFor(id) {
   if (id === 'audio') return `Audio\n${tracks.audioChoice ? tracks.audioChoice.label : ''}`;
   if (id === 'view') return `View\n${PROJ_NAME[state.projection]} · ${state.stereo === 'mono' ? '2D' : '3D'}`;
   if (id === 'reset') return 'Reset view';
+  if (id === 'swap') return `Swap eyes\n${state.swap ? 'On' : 'Off'}`;
   if (id === 'pass') return `Passthrough\n${state.passthrough ? (state.roomOn ? 'On' : 'Off') : 'only in room view'}`;
   if (id.startsWith('proj:')) return PROJ_NAME[id.slice('proj:'.length)];
   if (id.startsWith('stereo:')) return STEREO_NAME[id.slice('stereo:'.length)];
@@ -558,10 +566,10 @@ function buttonState(id) {
   const n = Number(id.slice(id.indexOf(':') + 1));
   const active = (id === 'play' && !video.paused)
     || (id.startsWith('speed:') && Math.abs(n - rate) < 0.001)
-    || (id === 'pass' && state.passthrough && state.roomOn)
+    || (id === 'pass' && state.passthrough && state.roomOn) || (id === 'swap' && state.swap)
     || id === `proj:${state.projection}` || id === `stereo:${state.stereo}`
     || (id.startsWith('item:') && menuChoices()[n] === (menu.page === 'subs' ? subs.choice : tracks.audioChoice));
-  const greyed = (id === 'pass' && !state.passthrough)
+  const greyed = (id === 'pass' && !state.passthrough) || (id === 'swap' && state.stereo === 'mono')
     || (id === 'speed-down' && rate <= SPEED_MIN) || (id === 'speed-up' && rate >= SPEED_MAX)
     || (id === 'prev' && menu.start === 0) || (id === 'next' && menu.start + LIST_SLOTS >= menuChoices().length)
     || ((id === 'earlier' || id === 'later') && !subs.choice);
@@ -688,6 +696,9 @@ function act(id, canvasX) {
     userTouched = true;
     setLayout(state.projection, id.slice('stereo:'.length));
   } else if (id === 'reset') resetView();
+  else if (id === 'swap') {
+    if (state.stereo !== 'mono') setSwap(!state.swap);
+  }
   else if (id === 'prev') menu.start = Math.max(0, menu.start - LIST_SLOTS);
   else if (id === 'next') {
     if (menu.start + LIST_SLOTS < menuChoices().length) menu.start += LIST_SLOTS;
@@ -1146,7 +1157,7 @@ renderer.xr.addEventListener('sessionstart', () => {
   }
   sessionStartedAt = now;
   logEvent('start', { mode: state.passthrough ? 'passthrough' : 'vr', projection: state.projection, stereo: state.stereo,
-    cut: state.background ? state.background.kind : 'none', version: VERSION }); // scripts/build.mjs puts the version in
+    cut: state.background ? state.background.kind : 'none', swap: state.swap, version: VERSION }); // scripts/build.mjs puts the version in
   setTimeout(() => logEvent('inputs', { inputs: describeInputs(renderer.xr.getSession()) }), 3000); // hands connect after the start
   video.play().catch((err) => showError(`Cannot start playback: ${err.message}`));
 });
@@ -1234,7 +1245,17 @@ function setLayout(projection, stereo) {
   $('proj').value = projection;
   $('stereo').value = stereo;
   $('alpha-row').hidden = projection !== 'fisheye';
+  $('swap-row').hidden = stereo === 'mono';
+  $('swap').checked = state.swap;
   renderCut();
+  rebuild();
+}
+
+// You chose to swap the eyes, or not (the page, or the View page in VR). It stays for this video only.
+function setSwap(on) {
+  userTouched = true;
+  state.swap = on;
+  $('swap').checked = on;
   rebuild();
 }
 
@@ -1253,13 +1274,16 @@ function renderCut() {
 
 // The layout: what the pictures say, else the lens words in the file name, else the frame size.
 function applyGuess() {
-  if (!cutTouched) state.background = (seen && seen.background) || null;
+  // A dull fill could be a real wall: on by itself only when the file name says passthrough (findBackground() in core.js).
+  const found = seen && seen.background;
+  if (!cutTouched) state.background = found && (found.sure !== false || namesPassthrough(label)) ? found : null;
   if (!userTouched) {
     const g = guessLayout(label, video.videoWidth, video.videoHeight);
     const fromPictures = seen && seen.fisheye && g.projection !== 'fisheye';
     state.fov = g.fov || FISHEYE_FOV;
     state.alpha = fromPictures ? seen.alpha : !!g.alpha || !!(seen && seen.alpha);
     $('alpha').checked = state.alpha;
+    state.swap = !!(seen && seen.swap);
     if (fromPictures) setLayout('fisheye', 'sbs');
     else setLayout(g.projection, g.stereo);
   }
@@ -1272,7 +1296,7 @@ function applyGuess() {
 // frames from a hidden second copy of the video, so the one you watch is not touched. null = not 2:1, or no answer.
 async function lookAtPictures(url) {
   const probe = Object.assign(document.createElement('video'), { muted: true, preload: 'auto', src: url });
-  const canvas = Object.assign(document.createElement('canvas'), { width: 128, height: 64 });
+  const canvas = Object.assign(document.createElement('canvas'), { width: PICTURE_W, height: PICTURE_H });
   const g = canvas.getContext('2d', { willReadFrequently: true });
   g.imageSmoothingQuality = 'high';
   const event = (name) => new Promise((resolve, reject) => {
@@ -1290,13 +1314,13 @@ async function lookAtPictures(url) {
       const seeked = event('seeked');
       probe.currentTime = probe.duration * part;
       await seeked;
-      g.drawImage(probe, 0, 0, 128, 64);
-      const rgba = g.getImageData(0, 0, 128, 64).data;
-      const rgb = new Uint8Array(128 * 64 * 3);
+      g.drawImage(probe, 0, 0, PICTURE_W, PICTURE_H);
+      const rgba = g.getImageData(0, 0, PICTURE_W, PICTURE_H).data;
+      const rgb = new Uint8Array(PICTURE_W * PICTURE_H * 3);
       for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) rgb.set(rgba.subarray(i, i + 3), j);
       frames.push(rgb);
     }
-    return readFrames(frames);
+    return readPictures(frames);
   } catch {
     return null;
   } finally {
@@ -1370,7 +1394,7 @@ function renderSaveSubs() {
 
 // Shows a subtitle choice (null = off). Its words come from the laptop, or from a file picked on this headset.
 async function chooseSubtitle(choice, { remember: keep = false } = {}) {
-  Object.assign(subs, { choice, cues: [], delay: 0, loading: false });
+  Object.assign(subs, { choice, cues: [], delay: 0, loading: false, progress: 0 });
   $('subs').value = choice ? String(tracks.subtitles.indexOf(choice)) : '';
   setSubsNote(); // not the line of the choice before
   renderSaveSubs();
@@ -1601,6 +1625,7 @@ $('stereo').addEventListener('change', () => {
   userTouched = true;
   setLayout(state.projection, $('stereo').value);
 });
+$('swap').addEventListener('change', () => setSwap($('swap').checked));
 $('alpha').addEventListener('change', () => {
   userTouched = true;
   state.alpha = $('alpha').checked;
@@ -2016,26 +2041,37 @@ function insideSubtitles(mkv, key) {
   const options = {
     stopped: () => shownKey !== key,
     onProgress: (done) => {
-      if (shownKey === key && subs.loading) setSubsNote(`Reading the subtitles inside the video: ${Math.round(done * 100)} %`);
+      if (shownKey !== key || !subs.loading) return;
+      subs.progress = done;
+      setSubsNote(`Reading the subtitles inside the video: ${Math.round(done * 100)} %. The lines near where you watch come first.`);
     },
+  };
+  // A walk shows the lines it has found so far, for the track you chose (the walk reads every text track).
+  const showSoFar = (cues) => {
+    if (shownKey === key && subs.loading && subs.choice && cues.has(subs.choice.track)) subs.cues = cues.get(subs.choice.track);
   };
   let whole = null; // the walk through the whole file, started once
   const read = async (s) => {
     if (!whole) {
       const got = await mkv.words([s.number], { ...options, indexOnly: true });
-      if (got.fromIndex && got.cues.get(s.number).length) return { cues: got.cues.get(s.number), way: 'index' };
+      if (got.fromIndex && got.cues.get(s.number).length) return { cues: got.cues.get(s.number), way: 'index', stats: got.stats };
     }
-    // No index, or no line of this track in it (the index may leave a track out): read the file.
-    whole = whole || mkv.words(text.map((t) => t.number), { ...options, scan: true });
-    return { cues: (await whole).cues.get(s.number), way: 'file' };
+    // No index, or no line of this track in it (the index may leave a track out): read the file, from where you watch.
+    whole = whole || mkv.words(text.map((t) => t.number), { ...options, scan: true, from: video.currentTime, onLines: showSoFar });
+    const done = await whole;
+    return { cues: done.cues.get(s.number), way: 'file', stats: done.stats };
   };
   const choices = text.map((s) => ({
     ...describeSubtitle({ source: 'video', language: s.language, title: s.title, forced: s.forced, hi: s.hi }),
+    track: s.number,
     load: async () => {
       const started = performance.now();
       try {
-        const { cues, way } = await read(s);
-        logEvent('subtitles-read', { way, lines: cues.length, ms: Math.round(performance.now() - started), codec: s.codec });
+        const { cues, way, stats } = await read(s);
+        const ms = Math.round(performance.now() - started);
+        // How the reading went, for the log: never a name. mbps: how fast this headset reads its own files.
+        logEvent('subtitles-read', { way, lines: cues.length, ms, codec: s.codec, end: stats.end, clusters: stats.clusters,
+          blocks: stats.blocks, mb: +(stats.bytes / 2 ** 20).toFixed(1), mbps: ms ? +((stats.bytes / 2 ** 20) / (ms / 1000)).toFixed(1) : 0 });
         return cues;
       } catch (err) {
         logEvent('subtitles-read', { error: String(err && err.name), ms: Math.round(performance.now() - started), codec: s.codec });
@@ -2135,7 +2171,8 @@ async function openLocal(item) {
   const audio = localAudioChoices(mkv, file, url);
   // What the page found, for the log: kinds of track, never a name.
   logEvent('headset-video', { kind: (item.name.match(/\.(\w+)$/) || ['', ''])[1].toLowerCase(), gb: +(file.size / 2 ** 30).toFixed(1),
-    mkv: !!mkv, audio: mkv ? mkv.audio.map((a) => a.codec) : [], subtitles: mkv ? mkv.subtitles.map((x) => x.codec) : [], files: fromFiles.length });
+    mkv: !!mkv, audio: mkv ? mkv.audio.map((a) => a.codec).join(' ') : '', subtitles: mkv ? mkv.subtitles.map((x) => x.codec).join(' ') : '',
+    indexed: mkv ? (await mkv.indexedTracks()).filter((n) => mkv.subtitles.some((x) => x.number === n)).length : 0, files: fromFiles.length });
   if (audio.length > 1) {
     tracks.audio = audio;
     const lang = recall('vr-audio-lang');

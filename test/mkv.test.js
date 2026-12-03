@@ -383,17 +383,58 @@ test('another time unit, WebVTT blocks and old Windows text', async () => {
 });
 
 test('stopped() ends the work early', async () => {
-  const long = Array.from({ length: 30 }, (_, i) => ({ time: i * 10_000, items: [{ track: 2, rel: 0, text: `line ${i}`, duration: 1000 }] }));
+  const long = Array.from({ length: 90 }, (_, i) => ({ time: i * 10_000, items: [{ track: 2, rel: 0, text: `line ${i}`, duration: 1000 }] }));
   for (const index of ['none', 'exact']) {
     const file = mkv({ tracks: TWO_TRACKS, clusters: long, index });
     const { m, stats } = await openFile(file);
-    assert.equal((await m.words([2])).cues.get(2).length, 30, 'all of it, when nothing stops it');
+    const all = await m.words([2]);
+    assert.equal(all.cues.get(2).length, 90, 'all of it, when nothing stops it');
+    if (index === 'none') assert.equal(all.stats.end, 'done');
     const before = stats.bytes;
     let asked = 0;
-    const { cues } = await m.words([2], { stopped: () => ++asked > 2 });
-    assert.ok(cues.get(2).length < 10, `${index}: ${cues.get(2).length} lines before it stopped`);
-    if (index === 'none') assert.ok(stats.bytes - before < file.length / 2, 'it did not read the rest of the file');
+    const { cues, stats: walk } = await m.words([2], { stopped: () => ++asked > 2 });
+    assert.ok(cues.get(2).length < 30, `${index}: ${cues.get(2).length} lines before it stopped`);
+    if (index === 'none') {
+      assert.equal(walk.end, 'stopped');
+      assert.ok(stats.bytes - before < file.length / 2, `it did not read the rest of the file: ${stats.bytes - before} of ${file.length}`);
+    }
   }
+});
+
+test('a walk through the whole file starts where you watch, gives the lines as it goes, and says what it read', async () => {
+  const long = Array.from({ length: 40 }, (_, i) => ({ time: i * 10_000, items: [{ track: 2, rel: 500, text: `line ${i}`, duration: 1000 }] }));
+  for (const index of ['none', false]) { // the index places the clusters (video only), or there is no index
+    const file = mkv({ tracks: TWO_TRACKS, clusters: long, index });
+    const { m } = await openFile(file);
+    const plain = await m.words([2], { scan: true });
+    assert.deepEqual([plain.stats.end, plain.stats.clusters, plain.stats.blocks], ['done', 40, 40]);
+    assert.ok(plain.stats.bytes >= file.length * 0.9, 'it read the file');
+    const batches = [];
+    const got = await m.words([2], { scan: true, from: 205, batchMs: 0, onLines: (cues) => batches.push(cues.get(2).map((c) => c.start)) });
+    assert.deepEqual(got.cues.get(2), plain.cues.get(2), 'the same lines in the end');
+    assert.ok(batches.length >= 10, `${batches.length} batches`);
+    if (index === 'none') {
+      assert.deepEqual(batches[0], [200.5], 'the first lines are where you watch (the cluster at 200 s)');
+      assert.ok(batches.findIndex((b) => b.includes(0.5)) > batches.findIndex((b) => b.includes(390.5)), 'the start comes after the end');
+    } else assert.deepEqual(batches[0], [0.5], 'with no index the walk starts at the start');
+    for (let k = 1; k < batches.length; k++) assert.ok(batches[k].length >= batches[k - 1].length, 'a batch never loses a line');
+    assert.ok(batches.every((b) => b.every((t, i) => !i || b[i - 1] <= t)), 'each batch in time order');
+    const past = await m.words([2], { scan: true, from: 99_999 });
+    assert.deepEqual(past.cues.get(2), plain.cues.get(2), 'a place after the end: all of it all the same');
+  }
+});
+
+test('a walk stops at damage in the file, keeps the lines before it, and says so', async () => {
+  const long = Array.from({ length: 10 }, (_, i) => ({ time: i * 10_000, items: [{ track: 2, rel: 500, text: `line ${i}`, duration: 1000 }] }));
+  const file = Buffer.from(mkv({ tracks: TWO_TRACKS, clusters: long, index: false }));
+  const clusterId = Buffer.from([0x1f, 0x43, 0xb6, 0x75]);
+  let at = -1;
+  for (let k = 0; k < 6; k++) at = file.indexOf(clusterId, at + 1); // the sixth cluster
+  file.fill(0, at, at + 8); // its head is gone
+  const { m } = await openFile(file);
+  const got = await m.words([2], { scan: true });
+  assert.equal(got.stats.end, 'damaged');
+  assert.deepEqual(got.cues.get(2).map((c) => c.text), ['line 0', 'line 1', 'line 2', 'line 3', 'line 4']);
 });
 
 // ---- the audio tracks

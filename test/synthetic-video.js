@@ -67,3 +67,20 @@ export function makeFullFrame(ffmpeg, out, { width = 640, fps = 15, seconds = 1 
     '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', out], { windowsHide: true });
   return out;
 }
+
+// A side-by-side video: a green fill, and a picture with detail (testsrc2) as the near thing in front of it. shift > 0:
+// the thing is that many pixels further left in the right eye (a left-right file, as cameras film it). shift < 0: the
+// eyes are swapped.
+export function makeStereo(ffmpeg, out, { shift = 24, width = 1024, seconds = 1, fps = 15 } = {}) {
+  const eye = width / 2;
+  const size = Math.round(eye * 0.35);
+  const x = Math.round((eye - size) / 2);
+  const y = Math.round((eye - size) / 2);
+  const left = x + Math.round(shift / 2);
+  const right = eye + x - Math.round(shift / 2);
+  execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=0x02FA4A:s=${width}x${eye}:r=${fps}:d=${seconds}`,
+    '-f', 'lavfi', '-i', `testsrc2=s=${size}x${size}:r=${fps}:d=${seconds}`,
+    '-filter_complex', `[1:v]split[a][b];[0:v][a]overlay=x=${left}:y=${y}[t];[t][b]overlay=x=${right}:y=${y},format=yuv420p[out]`,
+    '-map', '[out]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '14', out], { windowsHide: true });
+  return out;
+}

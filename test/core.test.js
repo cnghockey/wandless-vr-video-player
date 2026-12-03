@@ -7,7 +7,7 @@ import {
   seekFraction, formatTime, STEREOS, describeInputs, aimAngles, dragAngles,
   inGestureZone, LOW_VIEW_ANGLE, MIN_REACH, SwipeDetector, flickSeconds, skipLabel, DoublePinch, pinchedPanelStays, PANEL_LOOK_AWAY, PANEL_GRACE_MS,
   PANEL_IDLE_MS, placeInView, listFolder, parentDir, fisheye, packedAlphaAt, FISHEYE_FOV, PROJECTIONS, HandsTogether,
-  PRAYER_LOW_ANGLE, awayStep, isAway, AwayGuard, AWAY_END_MS,
+  PRAYER_LOW_ANGLE, awayStep, isAway, AwayGuard, AWAY_END_MS, namesPassthrough,
 } from '../public/core.js';
 
 const near = (a, b, eps = 1e-4) => assert.ok(Math.abs(a - b) < eps, `${a} is not near ${b}`);
@@ -230,6 +230,11 @@ test('packedAlphaAt finds each eye\'s mask where the DeoVR packing tools put it,
     const { U, V } = packedAlphaAt(eye, u, v);
     assert.ok(U >= 0 && U <= 1 && V >= 0 && V <= 1, 'always inside the frame');
   }
+});
+
+test('namesPassthrough: "PT" or "passthrough" as a word of the file name', () => {
+  for (const name of ['Studio PT In The Room (2160).mp4', 'scene_passthrough_180.mp4', 'x-PT-y.mkv']) assert.equal(namesPassthrough(name), true, name);
+  for (const name of ['Pterodactyl.mp4', 'Sept 2024.mp4', 'APT tour.mp4', 'movie.mp4']) assert.equal(namesPassthrough(name), false, name);
 });
 
 test('the View page offers every projection and every 3D layout as its own button', () => {
@@ -835,7 +840,7 @@ test('the menu has Home and X at the top of the main page, Back and X on the oth
     assert.ok(x && x.x === close.x && x.y === close.y, `${page}: the X in the same place`);
     assert.ok(back && back.x === home.x && back.y === home.y, `${page}: Back where Home is`);
   }
-  assert.ok(panelLayout('view').buttons.some((b) => b.id === 'pass') && panelLayout('view').buttons.some((b) => b.id === 'reset'));
+  assert.ok(['pass', 'reset', 'swap'].every((id) => panelLayout('view').buttons.some((b) => b.id === id)), 'the View page: Reset view, Swap eyes, Passthrough');
 });
 
 test('listFolder: the subfolders one level down (with video counts) and the videos at this level', () => {

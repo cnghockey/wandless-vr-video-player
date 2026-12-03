@@ -102,7 +102,8 @@ The page has three tabs: **Laptop** (your folders), **This headset** (videos sto
 Tap a video. Its page opens over the list:
 
 - **Picture:** the player guesses the projection (VR180, VR180 fisheye or flat screen) and the 3D layout. Change them
-  if the guess is wrong.
+  if the guess is wrong. **Swap the eyes**: for a 3D video where each eye alone looks right but both together do not.
+  The player finds most such files by itself.
 - **Audio:** shows when the video has more than one audio track. Choose the language.
 - **Subtitles:** shows when the video has subtitles. Choose them, or Off.
 - **Speed:** − and + change it by 0.05. Or tap 1×, 1.25×, 1.5×, 1.75× or 2×.
@@ -149,7 +150,7 @@ It opens on its main page:
 
 The other pages have **‹ Back** at the top left and **X** at the top right:
 - **View:** the picture (VR180, Fisheye, Flat screen), the 3D layout (2D, Side by side, Top-bottom), Reset view,
-  Passthrough.
+  Swap eyes, Passthrough.
 - **Subtitles:** Off and each subtitle choice. **Earlier** and **Later** move the subtitles by 0.5 s. While the menu
   shows, the subtitles show just above it, so you see the change.
 - **Audio:** each audio track.
@@ -201,6 +202,9 @@ What you see depends on the video:
   colour goes and the person stands in your room. On the video's page, **Your room** says what it does, for example
   "Remove the green background". Choose **Show all of the picture** to keep the whole picture. A black background
   also takes the darkest shadows of the person: if it takes too much, choose Show all of the picture.
+- **A passthrough video with a grey backdrop**: "Remove the grey background" is on by itself when the file name has
+  **PT** or **passthrough** in it, else choose it under **Your room**. A grey backdrop is harder to cut than a green
+  one: grey or black clothes and dark hair can go partly see-through.
 
 The player finds passthrough videos by itself: it reads the video's pictures. The PC checks the first folder at start.
 A file it has not checked yet takes a few seconds the first time you pick it. A video stored on the headset is checked
@@ -259,6 +263,7 @@ choice and the subtitles inside MKV videos are newer: test them at home with Wi-
 | The picture stays grey behind the Meta menu | Wait one minute. Wandless then leaves VR by itself and the Browser shows the video's page. Press **Watch in VR**: the video goes on where it was. |
 | A video does not play | MP4 with H.264, H.265 or AV1 video and AAC sound works best. AC3 and EAC3 sound work too. MKV files are not proven on the Quest yet. DTS sound does not play: choose another audio track, or convert the file. |
 | The picture looks wrong | Change the picture settings on the video's page, or on the **View** page of the menu in VR. |
+| Each eye alone looks right, both eyes together do not | Tick **Swap the eyes** on the video's page, or press **Swap eyes** on the **View** page in VR. |
 | A passthrough video shows red corners | Choose **VR180 fisheye** and tick the passthrough box. |
 | A passthrough video shows its coloured background, or looks see-through | On the video's page, look at **Your room**. Choose the background to remove. A coloured background is found by itself; for a black one, choose **Remove a black background**. |
 | Subtitles come too early or too late | On the **Subtitles** page of the menu, press **Earlier** or **Later** (0.5 s each time). |

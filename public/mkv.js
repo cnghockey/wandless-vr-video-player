@@ -35,7 +35,8 @@ const TEXT = new Set(['S_TEXT/UTF8', 'S_TEXT/ASCII', 'S_TEXT/WEBVTT', ...ASS, ..
 
 const MAX_HEADER = 32 * 1024 * 1024; // the track list or the index, held in memory: far more than a real one
 const MAX_BLOCK = 1024 * 1024; // one subtitle line is a few hundred bytes; a larger block is a picture
-const SCAN_AHEAD = 2 * 1024 * 1024; // walking the whole file: read this much at a time
+const SCAN_AHEAD = 8 * 1024 * 1024; // walking the whole file: read this much at a time
+const BATCH_MS = 1000; // walking the whole file: give the lines found so far this often
 const LINE_BYTES = 2048; // jumping to one line: its block is in these bytes, or a second read gets the rest
 const BATCH = 256; // places asked for in one readMany call
 const LAST_LINE_SECONDS = 5; // a line with no length shows until the next one, at most this long
@@ -89,7 +90,7 @@ function* children(b, start = 0, end = b.length) {
 // Reads the file through one buffer, so a walk over many small elements costs few reads.
 class Reader {
   constructor(read, size) {
-    Object.assign(this, { read, size, at: 0, buffer: new Uint8Array(0), ahead: 65536 });
+    Object.assign(this, { read, size, at: 0, buffer: new Uint8Array(0), ahead: 65536, total: 0 });
   }
 
   async bytes(offset, length) {
@@ -100,6 +101,7 @@ class Reader {
     const got = await this.read(offset, Math.min(Math.max(want, this.ahead), this.size - offset));
     this.buffer = got instanceof Uint8Array ? got : new Uint8Array(got);
     this.at = offset;
+    this.total += this.buffer.length;
     return this.buffer.subarray(0, Math.min(want, this.buffer.length));
   }
 
@@ -190,6 +192,51 @@ function readBlock(b) {
 
 // The block element at the start of b (a SimpleBlock, or a BlockGroup with its length):
 // { track, rel, bytes, duration }, null (no block there), or { more: n } (b is too short: the element is n bytes).
+// The entries of an index (the Cues element's data): [{ track, time, cluster, rel, duration }].
+function readCuePoints(b) {
+  const out = [];
+  for (const point of children(b)) {
+    if (point.id !== ID.POINT) continue;
+    let time = 0;
+    const places = [];
+    for (const c of children(b, point.data, point.end)) {
+      if (c.id === ID.CUE_TIME) time = uint(b.subarray(c.data, c.end));
+      else if (c.id === ID.POSITIONS) {
+        const place = { track: 0, cluster: -1, rel: -1, duration: null };
+        for (const k of children(b, c.data, c.end)) {
+          const v = uint(b.subarray(k.data, k.end));
+          if (k.id === ID.CUE_TRACK) place.track = v;
+          else if (k.id === ID.CUE_CLUSTER) place.cluster = v;
+          else if (k.id === ID.CUE_REL) place.rel = v;
+          else if (k.id === ID.CUE_DURATION) place.duration = v;
+        }
+        places.push(place);
+      }
+    }
+    for (const place of places) out.push({ ...place, time });
+  }
+  return out;
+}
+
+// The lines of one track as found, put in time order, each with its end: its own length, else the next line's
+// start, at most LAST_LINE_SECONDS. A new array: the found lines stay as they are (more may come).
+function finishLines(list) {
+  const sorted = list.slice().sort((x, y) => x.start - y.start);
+  const out = [];
+  let j = 0;
+  for (let i = 0; i < sorted.length; i++) {
+    const c = sorted[i];
+    let end = c.end;
+    if (end === null) {
+      if (j <= i) j = i + 1;
+      while (j < sorted.length && sorted[j].start <= c.start) j++;
+      end = Math.min(j < sorted.length ? sorted[j].start : Infinity, c.start + LAST_LINE_SECONDS);
+    }
+    if (end > c.start) out.push({ start: c.start, end, text: c.text });
+  }
+  return out;
+}
+
 function blockElement(b) {
   const id = readId(b, 0);
   const size = id && readSize(b, id.length);
@@ -259,6 +306,9 @@ function wordsOf(codec, raw) {
 //     with no line there may still have lines, and `scan: true` reads the whole file to find them.
 //     indexOnly: when the index cannot give them, read nothing more (the caller then asks for every track at once
 //     with `scan`, so the file is read one time only).
+//     from (seconds): a walk through the file starts there, so the lines near where you watch come first.
+//     onLines(cues): the lines found so far, during a walk, every batchMs (1 s). stats: { clusters, blocks, bytes,
+//     end: 'done' | 'stopped' | 'damaged' }, for the log.
 //     onProgress(0..1) is called as it goes. stopped() = true ends it early (you chose another video).
 // readMany(ranges): optional. ranges = [[offset, length], ...] -> Promise<Uint8Array[]>, one per range, in order.
 export async function openMkv(read, size, { readMany = null } = {}) {
@@ -415,30 +465,29 @@ export async function openMkv(read, size, { readMany = null } = {}) {
   }
 
   // The lines the index names. false = the index has none of these tracks, or it does not fit the file.
+  // Every entry of the file's index: [{ track, time, cluster, rel, duration }]. [] when it has none. Read once.
+  let pointsRead = null;
+  function cuePoints() {
+    pointsRead = pointsRead || (async () => {
+      const b = cuesAt ? await whole(await r.head(cuesAt)) : null;
+      return b ? readCuePoints(b) : [];
+    })();
+    return pointsRead;
+  }
+
+  // Where to start a walk through the file to reach `seconds` first: the start of the last cluster the index places
+  // at or before it. null: the index cannot tell.
+  async function clusterBefore(seconds) {
+    const units = (seconds * 1e9) / scale;
+    let best = null;
+    for (const e of await cuePoints()) if (e.time <= units && e.cluster >= 0 && (!best || e.time > best.time)) best = e;
+    if (!best) return null;
+    const h = await r.head(seg.start + best.cluster);
+    return h && h.id === ID.CLUSTER ? seg.start + best.cluster : null;
+  }
+
   async function fromIndex(wanted, found, onProgress, stopped) {
-    const b = cuesAt ? await whole(await r.head(cuesAt)) : null;
-    if (!b) return false;
-    const entries = [];
-    for (const point of children(b)) {
-      if (point.id !== ID.POINT) continue;
-      let time = 0;
-      const places = [];
-      for (const c of children(b, point.data, point.end)) {
-        if (c.id === ID.CUE_TIME) time = uint(b.subarray(c.data, c.end));
-        else if (c.id === ID.POSITIONS) {
-          const place = { track: 0, cluster: -1, rel: -1, duration: null };
-          for (const k of children(b, c.data, c.end)) {
-            const v = uint(b.subarray(k.data, k.end));
-            if (k.id === ID.CUE_TRACK) place.track = v;
-            else if (k.id === ID.CUE_CLUSTER) place.cluster = v;
-            else if (k.id === ID.CUE_REL) place.rel = v;
-            else if (k.id === ID.CUE_DURATION) place.duration = v;
-          }
-          places.push(place);
-        }
-      }
-      for (const place of places) if (wanted.has(place.track) && place.cluster >= 0) entries.push({ ...place, time });
-    }
+    const entries = (await cuePoints()).filter((e) => wanted.has(e.track) && e.cluster >= 0);
     if (!entries.length) return false;
     entries.sort((x, y) => x.cluster - y.cluster || x.rel - y.rel);
     // First the head of each cluster (where its data starts), then the lines: two rounds of small reads.
@@ -473,51 +522,76 @@ export async function openMkv(read, size, { readMany = null } = {}) {
     return true;
   }
 
-  async function fromWholeFile(wanted, found, onProgress, stopped) {
+  // Every block of the wanted tracks, cluster by cluster. It starts at the cluster of `from` (seconds), goes to the
+  // end, then reads the part before: the lines near where you watch come first. onBatch() runs every BATCH_MS.
+  // stats: clusters walked and how the walk ended ('done', 'stopped', 'damaged').
+  async function fromWholeFile(wanted, found, { onProgress, stopped, from = 0, stats, onBatch = null, batchMs = BATCH_MS }) {
     r.ahead = SCAN_AHEAD;
-    const start = firstCluster || seg.start;
-    for (let p = start; p < seg.end && !stopped();) {
-      const e = await r.head(p);
-      if (!e) break;
-      if (e.id === ID.CLUSTER) p = await walkCluster(e, wanted, found);
-      else p = e.end;
-      if (p < 0) break;
-      onProgress((p - start) / (seg.end - start));
-    }
+    const first = firstCluster || seg.start;
+    const begin = (from > 0 && (await clusterBefore(from))) || first;
+    const total = Math.max(1, seg.end - first);
+    let covered = 0;
+    let lastBatch = Date.now();
+    const walk = async (start, stop) => {
+      for (let p = start; p < stop;) {
+        if (stopped()) return (stats.end = 'stopped') && false;
+        const e = await r.head(p);
+        if (!e) return (stats.end = 'damaged') && false;
+        const next = e.id === ID.CLUSTER ? await walkCluster(e, wanted, found) : e.end;
+        if (e.id === ID.CLUSTER) stats.clusters++;
+        if (!(next > p)) return (stats.end = 'damaged') && false;
+        covered += next - p;
+        p = next;
+        onProgress(Math.min(1, covered / total));
+        if (onBatch && Date.now() - lastBatch >= batchMs) {
+          lastBatch = Date.now();
+          await onBatch();
+        }
+      }
+      return true;
+    };
+    if ((await walk(begin, seg.end)) && begin > first) await walk(first, begin);
   }
 
-  async function words(numbers, { onProgress = () => {}, stopped = () => false, scan = false, indexOnly = false } = {}) {
+  async function words(numbers, { onProgress = () => {}, stopped = () => false, scan = false, indexOnly = false, from = 0, onLines = null,
+    batchMs = BATCH_MS } = {}) {
     const wanted = new Map(listed.filter((t) => numbers.includes(t.number) && t.readable && TEXT.has(t.codec)).map((t) => [t.number, t]));
     const found = [];
+    const before = r.total;
+    const stats = { clusters: 0, end: 'done' };
+    const lines = new Map([...wanted.keys()].map((n) => [n, []]));
+    const seen = new Set();
+    let decoded = 0;
+    const decode = async () => {
+      for (; decoded < found.length; decoded++) {
+        const f = found[decoded];
+        const t = wanted.get(f.track);
+        const bytes = await unpack(f.bytes, t.compression);
+        const line = bytes ? wordsOf(t.codec, decodeText(bytes)) : '';
+        const key = `${f.track}|${f.start}|${line}`;
+        if (!line || seen.has(key)) continue; // the same block, found by the index and by a walk
+        seen.add(key);
+        const start = seconds(f.start);
+        lines.get(f.track).push({ start, end: f.duration ? start + seconds(f.duration) : null, text: line });
+      }
+    };
+    const snapshot = () => new Map([...lines].map(([n, list]) => [n, finishLines(list)]));
     const indexed = !scan && wanted.size > 0 && (await fromIndex(wanted, found, onProgress, stopped));
     if (!indexed && wanted.size && !indexOnly) {
       found.length = 0;
-      await fromWholeFile(wanted, found, onProgress, stopped);
-    }
-    const cues = new Map([...wanted.keys()].map((n) => [n, []]));
-    const seen = new Set();
-    for (const f of found) {
-      const t = wanted.get(f.track);
-      const bytes = await unpack(f.bytes, t.compression);
-      const line = bytes ? wordsOf(t.codec, decodeText(bytes)) : '';
-      const key = `${f.track}|${f.start}|${line}`;
-      if (!line || seen.has(key)) continue; // the same block, found by the index and by a walk
-      seen.add(key);
-      const start = seconds(f.start);
-      cues.get(f.track).push({ start, end: f.duration ? start + seconds(f.duration) : null, text: line });
-    }
-    for (const [n, list] of cues) {
-      list.sort((x, y) => x.start - y.start);
-      list.forEach((c, i) => {
-        if (c.end !== null) return;
-        const next = list.slice(i + 1).find((o) => o.start > c.start);
-        c.end = Math.min(next ? next.start : Infinity, c.start + LAST_LINE_SECONDS);
+      const onBatch = onLines && (async () => {
+        await decode();
+        onLines(snapshot());
       });
-      cues.set(n, list.filter((c) => c.end > c.start));
+      await fromWholeFile(wanted, found, { onProgress, stopped, from, stats, onBatch, batchMs });
     }
+    await decode();
     onProgress(1);
-    return { cues, fromIndex: indexed };
+    return { cues: snapshot(), fromIndex: indexed, stats: { ...stats, blocks: found.length, bytes: r.total - before } };
   }
 
-  return { subtitles, words, audio, onlyAudio };
+  // The tracks that have entries in the file's index (for the log: subtitles with none must be read by a walk).
+  const indexedTracks = async () => [...new Set((await cuePoints()).map((e) => e.track))];
+
+  return { subtitles, words, audio, onlyAudio, indexedTracks };
 }

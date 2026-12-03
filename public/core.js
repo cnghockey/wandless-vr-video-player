@@ -229,8 +229,12 @@ const smoothstep = (a, b, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
-// How wide the soft edge of the cut is: a colour by its CbCr distance, black by its brightness.
-export const CUT_WIDTH = { colour: 0.14, black: 0.05 };
+// How wide the soft edge of the cut is: a colour by its CbCr distance, black by its brightness, a dull fill by its
+// distance in colour and (at half weight) brightness.
+export const CUT_WIDTH = { colour: 0.14, black: 0.05, dull: 0.08 };
+// A dull fill (grey, grey-blue): near neutral, so its colour alone would also cut grey, white and black clothes and
+// hair. Its brightness counts too, at half weight: a backdrop lit a little darker in another scene is still cut.
+const dullDistance = (px, key, keyY) => Math.hypot(...cbcr(px).map((v, k) => v - key[k]), 0.5 * (brightness(px) - keyY));
 
 // A passthrough video made with a filled background: one even colour round the person (often green, violet or
 // black) where other videos carry a mask. It shows in the band where a background shows round a person: the top
@@ -241,6 +245,10 @@ export const CUT_WIDTH = { colour: 0.14, black: 0.05 };
 // Not for fisheye videos: their black corners fill the band too (readFrames skips them).
 // Returns null, or { kind: 'colour' | 'black', rgb: [r, g, b], edge }. The cut starts at `edge`: just above the
 // noise of the background itself (in its evenest frame), as a CbCr distance (colour) or a brightness (black).
+// A dull fill (not saturated, not black) that fills the band but spreads up to 14 is a backdrop, or a real wall: the
+// two cannot be told apart from the pictures. It comes as { kind: 'dull', ..., sure: false }: the page offers it, and
+// turns it on by itself only when the file name says the video is for passthrough (a real file: a grey-blue backdrop,
+// spread 8 to 12, two lightings, 2026-12-03).
 export function findBackground(frames, width = 128, height = 64) {
   const half = width / 2;
   const band = [];
@@ -280,27 +288,38 @@ export function findBackground(frames, width = 128, height = 64) {
   const isBlack = (m) => Math.max(...m) <= 40;
   const saturated = (m) => Math.max(...m) >= 90 && (Math.max(...m) - Math.min(...m)) / Math.max(...m) >= 0.5;
   const fits = (p) => p.share >= 0.6 && (isBlack(p.mean) || (p.spread <= 6 && saturated(p.mean)));
-  const ok = per.filter(fits);
-  let group = [];
-  for (const a of ok) {
-    const same = ok.filter((b) => a.mean.every((v, k) => Math.abs(v - b.mean[k]) <= 20));
-    if (same.length > group.length) group = same;
+  const fitsDull = (p) => p.share >= 0.6 && p.spread <= 14 && !isBlack(p.mean) && !saturated(p.mean);
+  const largestGroup = (ok) => {
+    let group = [];
+    for (const a of ok) {
+      const same = ok.filter((b) => a.mean.every((v, k) => Math.abs(v - b.mean[k]) <= 20));
+      if (same.length > group.length) group = same;
+    }
+    return group;
+  };
+  const enough = (group) => frames.length && group.length >= Math.ceil(frames.length * 0.6);
+  let group = largestGroup(per.filter(fits));
+  let dull = false;
+  if (!enough(group)) {
+    group = largestGroup(per.filter(fitsDull));
+    dull = true;
   }
-  if (!frames.length || group.length < Math.ceil(frames.length * 0.6)) return null;
+  if (!enough(group)) return null;
   const rgb = [0, 1, 2].map((k) => Math.round(group.reduce((s, p) => s + p.mean[k], 0) / group.length));
-  const kind = isBlack(rgb) ? 'black' : 'colour';
+  const kind = dull ? 'dull' : isBlack(rgb) ? 'black' : 'colour';
   const key = cbcr(rgb.map((v) => v / 255));
+  const keyY = brightness(rgb.map((v) => v / 255));
   const evenest = group.reduce((a, b) => (b.spread < a.spread ? b : a));
   const values = [];
   for (const i of band) {
     if (!near(evenest.rgb, i, evenest.c)) continue;
     const px = [evenest.rgb[i] / 255, evenest.rgb[i + 1] / 255, evenest.rgb[i + 2] / 255];
-    values.push(kind === 'black' ? brightness(px) : Math.hypot(...cbcr(px).map((v, k) => v - key[k])));
+    values.push(kind === 'black' ? brightness(px) : kind === 'dull' ? dullDistance(px, key, keyY) : Math.hypot(...cbcr(px).map((v, k) => v - key[k])));
   }
   values.sort((a, b) => a - b);
   const noise = values[Math.floor((values.length - 1) * 0.98)] || 0;
   const edge = kind === 'black' ? Math.min(0.2, noise + 0.01) : Math.min(0.15, Math.max(0.05, noise * 2));
-  return { kind, rgb, edge: Math.round(edge * 1000) / 1000 };
+  return { kind, rgb, edge: Math.round(edge * 1000) / 1000, ...(dull ? { sure: false } : {}) };
 }
 
 // { fisheye, alpha, background } from the frames. A fisheye video gets no background check: its black corners look
@@ -310,23 +329,123 @@ export function readFrames(frames, width = 128, height = 64) {
   return { fisheye, alpha, background: fisheye ? null : findBackground(frames, width, height) };
 }
 
+// ---------------------------------------------------------------- the order of the eyes
+
+// A side-by-side video has the left eye's picture on the left. Some files have them the other way round: with one
+// eye shut each picture looks right, with both eyes open the two do not become one. The pictures tell which. A thing
+// nearer than the far distance is further LEFT in the right eye's picture ("crossed"). With the eyes swapped, near
+// things are further RIGHT, which no camera can film.
+// gray: the brightness (0..255) of a whole side-by-side frame. For each block of the middle of the left eye that has
+// detail, the shift that finds it in the right eye: crossed (dx > 0) or uncrossed (dx < 0). Returns { crossed,
+// uncrossed, shifts }.
+const EYE_BLOCK = 8;
+export function eyeOrder(gray, width, height) {
+  const eye = width / 2;
+  const reach = Math.round(eye / 12); // the shift searched each way: about 15 degrees
+  const n = EYE_BLOCK * EYE_BLOCK;
+  const out = { crossed: 0, uncrossed: 0, shifts: [] };
+  for (let by = Math.round(height * 0.2); by + EYE_BLOCK <= height * 0.8; by += EYE_BLOCK) {
+    for (let bx = Math.round(eye * 0.2); bx + EYE_BLOCK <= eye * 0.8; bx += EYE_BLOCK) {
+      let sum = 0;
+      let sq = 0;
+      for (let j = 0; j < EYE_BLOCK; j++) {
+        for (let i = 0; i < EYE_BLOCK; i++) {
+          const v = gray[(by + j) * width + bx + i];
+          sum += v;
+          sq += v * v;
+        }
+      }
+      if (sq / n - (sum / n) ** 2 < 60) continue; // flat: nothing to find
+      let best = Infinity;
+      let shift = 0;
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -reach; dx <= reach; dx++) {
+          const x0 = eye + bx - dx;
+          const y0 = by + dy;
+          if (x0 < eye || x0 + EYE_BLOCK > width || y0 < 0 || y0 + EYE_BLOCK > height) continue;
+          let sad = 0;
+          for (let j = 0; j < EYE_BLOCK && sad < best; j++) {
+            for (let i = 0; i < EYE_BLOCK; i++) sad += Math.abs(gray[(by + j) * width + bx + i] - gray[(y0 + j) * width + x0 + i]);
+          }
+          if (sad < best) {
+            best = sad;
+            shift = dx;
+          }
+        }
+      }
+      if (best / n >= 12) continue; // not found well enough
+      if (shift > 0) out.crossed++;
+      else if (shift < 0) out.uncrossed++;
+      out.shifts.push(shift);
+    }
+  }
+  return out;
+}
+
+// Are the eyes swapped? Over all the frames: enough blocks with a shift, most of them uncrossed, and by more than a
+// little. A far view (everything near zero) or a mixed one says no.
+export function eyesSwapped(orders) {
+  const crossed = orders.reduce((a, o) => a + o.crossed, 0);
+  const uncrossed = orders.reduce((a, o) => a + o.uncrossed, 0);
+  const shifts = orders.flatMap((o) => o.shifts).sort((a, b) => a - b);
+  if (crossed + uncrossed < 30) return false;
+  return uncrossed / (crossed + uncrossed) >= 0.8 && shifts[Math.floor(shifts.length / 2)] <= -2;
+}
+
+// The frames the layout check reads: 512 x 256, RGB. The layout sums use a 128 x 64 copy (an exact 4 x 4 average);
+// the eye order needs the detail.
+export const PICTURE_W = 512;
+export const PICTURE_H = 256;
+function shrink(rgb, width, height, f) {
+  const w = width / f;
+  const h = height / f;
+  const out = new Uint8Array(w * h * 3);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      for (let c = 0; c < 3; c++) {
+        let s = 0;
+        for (let j = 0; j < f; j++) for (let i = 0; i < f; i++) s += rgb[((y * f + j) * width + x * f + i) * 3 + c];
+        out[(y * w + x) * 3 + c] = Math.round(s / (f * f));
+      }
+    }
+  }
+  return out;
+}
+const toGray = (rgb) => {
+  const out = new Uint8Array(rgb.length / 3);
+  for (let i = 0; i < out.length; i++) out[i] = Math.round(0.2126 * rgb[i * 3] + 0.7152 * rgb[i * 3 + 1] + 0.0722 * rgb[i * 3 + 2]);
+  return out;
+};
+
+// Five frames of a 2:1 video, PICTURE_W x PICTURE_H RGB: { fisheye, alpha, background, swap }.
+export function readPictures(frames, width = PICTURE_W, height = PICTURE_H) {
+  const f = width / 128;
+  return { ...readFrames(frames.map((rgb) => shrink(rgb, width, height, f)), 128, height / f),
+    swap: eyesSwapped(frames.map((rgb) => eyeOrder(toGray(rgb), width, height))) };
+}
+
 // How much of a pixel (sRGB 0..255) stays with a filled background cut: 0 = cut, 1 = kept. The shader's sums.
 export function backgroundKeep([r, g, b], { kind, rgb, edge }) {
   const px = [r / 255, g / 255, b / 255];
   const key = cbcr(rgb.map((v) => v / 255));
-  const value = kind === 'black' ? brightness(px) : Math.hypot(...cbcr(px).map((v, k) => v - key[k]));
+  const value = kind === 'black' ? brightness(px)
+    : kind === 'dull' ? dullDistance(px, key, brightness(rgb.map((v) => v / 255))) : Math.hypot(...cbcr(px).map((v, k) => v - key[k]));
   return smoothstep(edge, edge + CUT_WIDTH[kind], value);
 }
 
-// The key's CbCr, for the shader (the same sums as above).
+// The key's CbCr and brightness, for the shader (the same sums as above).
 export const keyCbCr = (rgb) => cbcr(rgb.map((v) => v / 255));
+export const keyBrightness = (rgb) => brightness(rgb.map((v) => v / 255));
+
+// Does the file name say the video is for passthrough ("PT", "passthrough")? A dull backdrop is then cut by itself.
+export const namesPassthrough = (name) => hasWord(words(name), ['pt', 'passthrough']);
 
 // "green", "violet", "black"...: what the page calls a background colour.
 export function colourName([r, g, b]) {
   const max = Math.max(r, g, b);
   const d = max - Math.min(r, g, b);
   if (max <= 40) return 'black';
-  if (!d) return max > 200 ? 'white' : 'grey';
+  if (!d || d / max < 0.35) return max > 200 ? 'white' : 'grey'; // a tint this weak reads as grey
   let h = max === r ? 60 * (((g - b) / d) % 6) : max === g ? 60 * ((b - r) / d + 2) : 60 * ((r - g) / d + 4);
   h = (h + 360) % 360;
   if (h < 15 || h >= 345) return 'red';
@@ -513,7 +632,7 @@ export function panelLayout(page = 'main', { extras = ['view'], count = 0, start
   if (page === 'view') {
     PROJECTIONS.forEach((p, i) => buttons.push(box(`proj:${p}`, 120 + i * 200, 80, 192, 64)));
     STEREOS.forEach((s, i) => buttons.push(box(`stereo:${s}`, 120 + i * 200, 152, 192, 64)));
-    buttons.push(box('reset', 8, 224, 348, 56), box('pass', 364, 224, 348, 56));
+    buttons.push(box('reset', 8, 224, 229, 56), box('swap', 245, 224, 229, 56), box('pass', 482, 224, 230, 56));
     texts.push(box('label-proj', 8, 80, 104, 64), box('label-stereo', 8, 152, 104, 64));
     return { buttons, texts };
   }

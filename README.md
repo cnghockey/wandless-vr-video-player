@@ -219,8 +219,11 @@ so the picker is the one step the page cannot replace. After it, the page does t
   No preview is made while a video is open.
 - **Subtitles inside an MKV video** show by themselves when they are text (SubRip, ASS, WebVTT). `public/mkv.js`
   reads them from the file: from the file's index when it lists the subtitle lines (a few small reads), else by a
-  walk through the whole file (it reads the file once; the video's page shows the progress). Picture subtitles
-  (Blu-ray, DVD) cannot show, and the video's page says so. Subtitles inside an MP4 file still need the laptop.
+  walk through the whole file. The walk starts at the place you watch (the index gives that place's cluster), goes
+  to the end, then reads the start: it shows the lines it has found every second, so the lines near you come first.
+  The VR menu shows "Reading 40 %" meanwhile. A Quest read a 2.2 GB file this way in more than 60 s (the gesture log
+  of 2026-12-03 showed no line before he left). Picture subtitles (Blu-ray, DVD) cannot show, and the video's page
+  says so. Subtitles inside an MP4 file still need the laptop.
 - **Audio tracks of an MKV video.** The browser plays the first audio track it can play, and a page cannot make it
   play another. So, for another track, the page plays a copy of the file in which that track is the only audio track:
   the same file with a few bytes of its track list changed (each other audio track gets a type that players leave
@@ -377,7 +380,22 @@ Send these numbers when a swipe misses or fires by accident.
   the background's own noise (`findBackground()` and `backgroundKeep()` in `public/core.js`; the shader in
   `public/player.js` does the same sums). A black cut also takes the darkest shadows of the person: choose "Show all
   of the picture" if it takes too much.
-- The server finds these videos from their pictures (`lib/layout.js`, ffmpeg: five frames, 128 × 64). Fisheye: black or
+- **A dull backdrop** (grey, grey-blue: not saturated, not black) that fills the band but is not even (spread up to
+  14: a real backdrop with uneven light) is cut by its colour and, at half weight, its brightness, so the same
+  backdrop in a darker scene is cut too. Its colour alone would also cut grey, white and black clothes. The pictures
+  cannot tell such a backdrop from a real wall, so the page turns this cut on by itself only when the file name says
+  passthrough (`PT` or `passthrough` as a word); else it only offers it under **Your room**. Measured on a real file
+  (a grey-blue backdrop, two lightings): 96 to 99 % of the band is cut, skin stays, very dark hair is partly cut.
+  The cut is a key, not a mask: a passthrough video made with a mask looks better.
+- **The order of the eyes.** A side-by-side file has the left eye's picture first. Some files have them the other
+  way round: each eye alone looks right, both together do not become one. The same five frames tell (`eyeOrder()` in
+  `public/core.js`, at 512 × 256): a near thing is further left in the right eye's picture; with the eyes swapped it
+  is further right, which no camera films. Blocks with detail in the middle of each eye are matched between the eyes;
+  when at least 30 are found, 80 % or more of them the wrong way and by 2 pixels or more, the page swaps the eyes by
+  itself. On a library of 31 side-by-side videos (2026-12-03) it found the one swapped file and no other. **Swap the
+  eyes** on the video's page, and **Swap eyes** on the View page in VR, change it by hand.
+- The server finds these videos from their pictures (`lib/layout.js`, ffmpeg: five frames, read at 512 × 256 for the
+  eye order and averaged to 128 × 64 for the rest). Fisheye: black or
   mask-red corners, and a picture that fills its circles up to the edge. Filled background: in at least 3 of 5 frames,
   one colour fills 60 % of the band round the person (the top fifth of each eye and its outer strips). A colour must
   be even (spread 6 at most: a filled colour spreads 0 to 3, a real wall or sky 8 or more); for black the share
@@ -450,9 +468,11 @@ Each time a hand comes into the picture, the log says why and where the hand was
 session holds the version of the page. Each time the page loads, one line (`page`) holds its version, the browser's
 version (`OculusBrowser/...`, `Chrome/...`), whether the browser can give a whole folder (`folderChoice`), and
 whether it has its own audio track switch (`audioTracks`). For a video on the headset (when the laptop serves the
-page), `headset-video` holds its kind (`mkv`, `mp4`), its size and the codecs of its tracks, `subtitles-read` how its
-subtitles were read (from the index or the whole file, the time, the number of lines, or the error), and
-`subtitle-file` the size of a subtitle file you add and the lines found in it.
+page), `headset-video` holds its kind (`mkv`, `mp4`), its size, the codecs of its tracks and how many subtitle
+tracks the file's index lists (`indexed`), `subtitles-read` how its subtitles were read (from the index or the whole
+file, the time, the number of lines, the clusters and blocks walked, the MB read and the MB/s, how the walk ended:
+`done`, `stopped` or `damaged`, or the error), and `subtitle-file` the size of a subtitle file you add and the lines
+found in it. The `start` line also says whether the eyes are swapped (`swap`).
 The swipe `speed` is a peak over single frames (a median of 7 m/s, more than a hand can do): use the distance.
 It holds no video names.
 It is there to tune the gestures from facts, not from memory. The file starts again
