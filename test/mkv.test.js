@@ -200,46 +200,48 @@ test('with an index, the lines come from a few small reads', async () => {
   assert.deepEqual([...(await m.words([2])).cues.keys()], [2], 'only the tracks asked for');
 });
 
-test('with readMany, hundreds of lines cost a few calls, and a long line still comes whole', async () => {
+test('the index lines are read 12 at a time, each place once, the ones near where you watch first; a long line comes whole', async () => {
   const long = `A very long line. ${'word '.repeat(1200)}end`;
   const clusters = Array.from({ length: 20 }, (_, i) => ({ time: i * 10_000,
     items: Array.from({ length: 15 }, (_, k) => ({ track: 2, rel: k * 500, text: i === 7 && k === 3 ? long : `line ${i}.${k}`, duration: 400 })) }));
   const file = mkv({ tracks: TWO_TRACKS, clusters });
-  const calls = { read: 0, many: 0, places: 0 };
+  let inFlight = 0;
+  let most = 0;
+  const places = new Map();
   const read = async (offset, length) => {
-    calls.read++;
+    assert.ok(offset >= 0 && length > 0 && offset + length <= file.length, `only places inside the file: ${offset}+${length}`);
+    places.set(offset, (places.get(offset) || 0) + 1);
+    inFlight++;
+    most = Math.max(most, inFlight);
+    await new Promise((resolve) => setTimeout(resolve, 1)); // a real read takes time: the pool fills
+    inFlight--;
     return new Uint8Array(file.subarray(offset, offset + length));
   };
-  const readMany = async (ranges) => {
-    calls.many++;
-    calls.places += ranges.length;
-    assert.ok(ranges.every(([offset, length]) => offset >= 0 && length > 0 && offset + length <= file.length), 'only places inside the file');
-    return ranges.map(([offset, length]) => new Uint8Array(file.subarray(offset, offset + length)));
-  };
-  const plain = await (await openMkv(read, file.length)).words([2]);
-  assert.equal(plain.cues.get(2).length, 300);
-  assert.ok(calls.read > 300, `one call for each place without readMany: ${calls.read}`);
-  const m = await openMkv(read, file.length, { readMany });
-  calls.read = 0;
-  const batched = await m.words([2]);
-  assert.equal(batched.fromIndex, true);
-  assert.deepEqual(batched.cues.get(2), plain.cues.get(2));
-  assert.equal(batched.cues.get(2).find((c) => c.start === 71.5).text, long.trim(), 'longer than the first read of its place');
-  assert.equal(calls.places, 20 + 300, 'each cluster head and each line, once');
-  assert.equal(calls.many, 1 + 2, '256 places in a call');
-  assert.ok(calls.read <= 3, `the index itself, and the rest of the long line: ${calls.read}`);
+  const m = await openMkv(read, file.length);
+  places.clear();
+  most = 0;
+  const batches = [];
+  const got = await m.words([2], { from: 105, batchMs: 0, onLines: (cues) => batches.push(cues.get(2).map((c) => c.start)) });
+  assert.equal(got.fromIndex, true);
+  assert.equal(got.cues.get(2).length, 300);
+  assert.equal(got.cues.get(2).find((c) => c.start === 71.5).text, long.trim(), 'longer than the first read of its place');
+  assert.ok(most > 1 && most <= 12, `${most} reads at the same time`);
+  assert.equal([...places.values()].filter((n) => n > 1).length, 1, 'each place once, but the long line twice');
+  assert.equal(got.stats.reads, places.size + [...places.values()].reduce((a, n) => a + n - 1, 0), 'the log counts every read');
+  assert.ok(got.stats.readMs > 0 && got.stats.bytes > 0);
+  assert.ok(batches[0].length && Math.min(...batches[0]) >= 100 && Math.min(...batches[0]) < 120, `the first lines are where you watch: ${batches[0].slice(0, 3)}`);
+  assert.ok(batches[0].every((t) => t >= 100), 'nothing from the start in the first round');
 });
 
 test('a line at the very end of the file, and an index that does not fit the file', async () => {
   const clusters = [{ time: 0, items: [{ track: 2, rel: 1000, text: 'the last bytes of the file', duration: 500, bare: true }] }];
   const want = [{ start: 1, end: 1.5, text: 'the last bytes of the file' }];
   const file = mkv({ tracks: TWO_TRACKS, clusters });
-  const read = async (offset, length) => new Uint8Array(file.subarray(offset, offset + length));
-  const readMany = async (ranges) => {
-    for (const [offset, length] of ranges) assert.ok(offset >= 0 && length > 0 && offset + length <= file.length, `a place past the end: ${offset}+${length} of ${file.length}`);
-    return ranges.map(([offset, length]) => new Uint8Array(file.subarray(offset, offset + length)));
+  const read = async (offset, length) => {
+    assert.ok(offset >= 0 && length > 0 && offset + length <= file.length, `a place past the end: ${offset}+${length} of ${file.length}`);
+    return new Uint8Array(file.subarray(offset, offset + length));
   };
-  const got = await (await openMkv(read, file.length, { readMany })).words([2]);
+  const got = await (await openMkv(read, file.length)).words([2]);
   assert.deepEqual([got.fromIndex, got.cues.get(2)], [true, want]);
 
   for (const shift of [1, 7, 100_000, 50_000_000]) {

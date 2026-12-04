@@ -218,12 +218,14 @@ so the picker is the one step the page cannot replace. After it, the page does t
   video, made on the headset when you scroll to it and kept in the browser's store (IndexedDB), so it is made once.
   No preview is made while a video is open.
 - **Subtitles inside an MKV video** show by themselves when they are text (SubRip, ASS, WebVTT). `public/mkv.js`
-  reads them from the file: from the file's index when it lists the subtitle lines (a few small reads), else by a
-  walk through the whole file. The walk starts at the place you watch (the index gives that place's cluster), goes
-  to the end, then reads the start: it shows the lines it has found every second, so the lines near you come first.
-  The VR menu shows "Reading 40 %" meanwhile. A Quest read a 2.2 GB file this way in more than 60 s (the gesture log
-  of 2026-12-03 showed no line before he left). Picture subtitles (Blu-ray, DVD) cannot show, and the video's page
-  says so. Subtitles inside an MP4 file still need the laptop.
+  reads them from the file: from the file's index when it lists the subtitle lines, else by a walk through the whole
+  file. Both start at the place you watch and show the lines found so far every second, so the lines near you come
+  first; the VR menu shows "Reading 40 %" meanwhile. The index way reads each line's few bytes, 12 reads at a time
+  (a film: about 700 reads per track; in desktop Edge 0.3 s, and 1.5 s when each read takes 20 ms more). The walk
+  starts at the cluster of the place you watch, reads to the end, then the start. A track chosen twice is read once.
+  One Blob made of 256 slices per read was tried first: on a Quest a 2.2 GB film's index read did not finish in a
+  minute (gesture log, 2026-12-04), so each place is now its own small read. Picture subtitles (Blu-ray, DVD)
+  cannot show, and the video's page says so. Subtitles inside an MP4 file still need the laptop.
 - **Audio tracks of an MKV video.** The browser plays the first audio track it can play, and a page cannot make it
   play another. So, for another track, the page plays a copy of the file in which that track is the only audio track:
   the same file with a few bytes of its track list changed (each other audio track gets a type that players leave
@@ -472,7 +474,8 @@ page), `headset-video` holds its kind (`mkv`, `mp4`), its size, the codecs of it
 tracks the file's index lists (`indexed`), `subtitles-read` how its subtitles were read (from the index or the whole
 file, the time, the number of lines, the clusters and blocks walked, the MB read and the MB/s, how the walk ended:
 `done`, `stopped` or `damaged`, or the error), and `subtitle-file` the size of a subtitle file you add and the lines
-found in it. The `start` line also says whether the eyes are swapped (`swap`).
+found in it. `subtitles-read` also counts the reads and their mean time (`reads`, `readMs`). The `start` line also says
+whether the eyes are swapped (`swap`).
 The swipe `speed` is a peak over single frames (a median of 7 m/s, more than a hand can do): use the distance.
 It holds no video names.
 It is there to tune the gestures from facts, not from memory. The file starts again

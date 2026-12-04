@@ -5,8 +5,9 @@
 // A Matroska file is a tree of elements: an ID, a size, then the data. The subtitle lines are small blocks spread
 // through the whole file, among the pictures and the sound. Two ways to find them:
 //   - the index (Cues): the usual tools (mkvmerge, ffmpeg) list every subtitle line there. Each line is a small
-//     read at a known place. A film has a thousand of them, so the caller may give readMany(ranges), which gets
-//     many places in one call (in a browser: one Blob made of slices of the file).
+//     read at a known place. A film has a thousand of them: they are read POOL at a time, the ones near where you
+//     watch first. (One Blob made of many slices was tried for this: on a Quest it did not finish a film's lines in a
+//     minute, 2026-12-04.)
 //   - no index for the subtitles: walk every block of the file. This reads the whole file once.
 import { cleanCueText, assWords, decodeText } from './core.js';
 
@@ -38,7 +39,8 @@ const MAX_BLOCK = 1024 * 1024; // one subtitle line is a few hundred bytes; a la
 const SCAN_AHEAD = 8 * 1024 * 1024; // walking the whole file: read this much at a time
 const BATCH_MS = 1000; // walking the whole file: give the lines found so far this often
 const LINE_BYTES = 2048; // jumping to one line: its block is in these bytes, or a second read gets the rest
-const BATCH = 256; // places asked for in one readMany call
+const POOL = 12; // small reads at the same time
+const CHUNK = 48; // index entries read in one round (their clusters' heads, then their lines)
 const LAST_LINE_SECONDS = 5; // a line with no length shows until the next one, at most this long
 
 // An EBML number is 1 to 8 bytes. The count of zero bits before the first 1 bit of the first byte gives its length.
@@ -90,7 +92,7 @@ function* children(b, start = 0, end = b.length) {
 // Reads the file through one buffer, so a walk over many small elements costs few reads.
 class Reader {
   constructor(read, size) {
-    Object.assign(this, { read, size, at: 0, buffer: new Uint8Array(0), ahead: 65536, total: 0 });
+    Object.assign(this, { read, size, at: 0, buffer: new Uint8Array(0), ahead: 65536 });
   }
 
   async bytes(offset, length) {
@@ -101,7 +103,6 @@ class Reader {
     const got = await this.read(offset, Math.min(Math.max(want, this.ahead), this.size - offset));
     this.buffer = got instanceof Uint8Array ? got : new Uint8Array(got);
     this.at = offset;
-    this.total += this.buffer.length;
     return this.buffer.subarray(0, Math.min(want, this.buffer.length));
   }
 
@@ -301,33 +302,42 @@ function wordsOf(codec, raw) {
 //     browser plays by itself. onlyAudio(number): the bytes to change so that the browser plays that track instead.
 //   subtitles: [{ number, codec, language, title, default, forced, hi, text }]. text = false: picture subtitles,
 //     or a packing this reader does not know. They are listed so the page can say why they do not show.
-//   words(numbers, { onProgress, stopped, scan, indexOnly }): the lines of those tracks,
+//   words(numbers, { onProgress, stopped, scan, indexOnly, from, onLines }): the lines of those tracks,
 //     { cues: Map(number -> [{ start, end, text }]), fromIndex }. fromIndex = they came from the index: a track
 //     with no line there may still have lines, and `scan: true` reads the whole file to find them.
 //     indexOnly: when the index cannot give them, read nothing more (the caller then asks for every track at once
 //     with `scan`, so the file is read one time only).
-//     from (seconds): a walk through the file starts there, so the lines near where you watch come first.
-//     onLines(cues): the lines found so far, during a walk, every batchMs (1 s). stats: { clusters, blocks, bytes,
-//     end: 'done' | 'stopped' | 'damaged' }, for the log.
+//     from (seconds): the lines near there come first (from the index, or a walk through the file that starts there).
+//     onLines(cues): the lines found so far, every batchMs (1 s). stats: { reads, readMs (the mean time of one read),
+//     bytes, clusters, blocks, end: 'done' | 'stopped' | 'damaged' }, for the log.
 //     onProgress(0..1) is called as it goes. stopped() = true ends it early (you chose another video).
-// readMany(ranges): optional. ranges = [[offset, length], ...] -> Promise<Uint8Array[]>, one per range, in order.
-export async function openMkv(read, size, { readMany = null } = {}) {
-  const r = new Reader(read, size);
-  // Many small places: `BATCH` of them in each call. A place past the end of the file gives no bytes.
-  const many = readMany || (async (ranges) => {
-    const out = [];
-    for (const [offset, length] of ranges) out.push(await read(offset, length));
-    return out;
-  });
-  async function readPlaces(places, length, stopped, onProgress) {
-    const out = [];
-    for (let i = 0; i < places.length && !stopped(); i += BATCH) {
-      const ranges = places.slice(i, i + BATCH).map((at) => [at, at >= 0 && at < size ? Math.min(length, size - at) : 0]);
-      const got = await many(ranges.filter(([, n]) => n > 0));
-      let k = 0;
-      for (const [, n] of ranges) out.push(n > 0 ? got[k++] || new Uint8Array(0) : new Uint8Array(0));
-      onProgress(Math.min(1, (i + BATCH) / places.length));
-    }
+export async function openMkv(read, size) {
+  // Every read is counted and timed, for the log: how fast a headset reads its own files.
+  const meter = { reads: 0, ms: 0, bytes: 0 };
+  const now = () => (typeof performance === 'object' ? performance.now() : Date.now());
+  const timed = async (offset, length) => {
+    const t = now();
+    const got = await read(offset, length);
+    const b = got instanceof Uint8Array ? got : new Uint8Array(got);
+    meter.reads++;
+    meter.ms += now() - t;
+    meter.bytes += b.length;
+    return b;
+  };
+  const r = new Reader(timed, size);
+  // Small reads at many places, POOL at a time. A place past the end of the file gives no bytes. Once stopped(), no
+  // new read starts (a place not read stays undefined).
+  async function readAll(ranges, stopped) {
+    const out = new Array(ranges.length);
+    let next = 0;
+    const worker = async () => {
+      while (next < ranges.length && !stopped()) {
+        const k = next++;
+        const [offset, length] = ranges[k];
+        out[k] = offset >= 0 && offset < size ? await timed(offset, Math.min(length, size - offset)) : new Uint8Array(0);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(POOL, ranges.length) }, worker));
     return out;
   }
   const first = await r.head(0);
@@ -486,38 +496,51 @@ export async function openMkv(read, size, { readMany = null } = {}) {
     return h && h.id === ID.CLUSTER ? seg.start + best.cluster : null;
   }
 
-  async function fromIndex(wanted, found, onProgress, stopped) {
+  // The lines the index names, the ones nearest to `from` (seconds) first: from there to the end, then back to the
+  // start. Each round: the heads of the clusters (where their data starts), then the lines. false = the index has
+  // none of these tracks, or it does not fit the file.
+  async function fromIndex(wanted, found, { onProgress, stopped, from = 0, onBatch = null, batchMs = BATCH_MS }) {
     const entries = (await cuePoints()).filter((e) => wanted.has(e.track) && e.cluster >= 0);
     if (!entries.length) return false;
-    entries.sort((x, y) => x.cluster - y.cluster || x.rel - y.rel);
-    // First the head of each cluster (where its data starts), then the lines: two rounds of small reads.
-    const starts = [...new Set(entries.map((e) => seg.start + e.cluster))];
-    const heads = await readPlaces(starts, 12, stopped, (done) => onProgress(done * 0.2));
-    if (stopped()) return true;
-    const clusters = new Map(); // where a cluster starts -> its head
-    for (let i = 0; i < starts.length; i++) {
-      const id = readId(heads[i], 0);
-      const length = id && readSize(heads[i], id.length);
-      if (!length || id.value !== ID.CLUSTER) return false;
-      const data = starts[i] + id.length + length.length;
-      clusters.set(starts[i], { id: id.value, size: length.value, data, end: length.value < 0 ? -1 : data + length.value });
-    }
-    const placed = entries.filter((e) => e.rel >= 0);
-    const places = placed.map((e) => clusters.get(seg.start + e.cluster).data + e.rel);
-    const firsts = await readPlaces(places, LINE_BYTES, stopped, (done) => onProgress(0.2 + done * 0.8));
-    if (stopped()) return true;
-    const toWalk = new Set(entries.filter((e) => e.rel < 0).map((e) => seg.start + e.cluster)); // lines the index does not place exactly
-    r.ahead = LINE_BYTES;
-    for (let i = 0; i < placed.length; i++) {
-      const e = placed[i];
-      const got = await blockAt(places[i], firsts[i]); // a line longer than the first read gets a second one
-      if (got && got.track === e.track) found.push({ track: e.track, start: e.time, duration: got.duration ?? e.duration, bytes: got.bytes });
-      else toWalk.add(seg.start + e.cluster);
+    const at = (from * 1e9) / scale;
+    const later = (e) => (e.time >= at ? 0 : 1);
+    entries.sort((x, y) => later(x) - later(y) || (later(x) ? y.time - x.time : x.time - y.time) || x.rel - y.rel);
+    const heads = new Map(); // where a cluster starts -> { size, data, end }, or null: not a cluster
+    const toWalk = new Set(); // clusters with a line the index does not place exactly
+    let lastBatch = Date.now();
+    for (let i = 0; i < entries.length; i += CHUNK) {
+      const part = entries.slice(i, i + CHUNK);
+      const starts = [...new Set(part.map((e) => seg.start + e.cluster))].filter((c) => !heads.has(c));
+      const got = await readAll(starts.map((c) => [c, 12]), stopped);
+      if (stopped()) return true;
+      for (let k = 0; k < starts.length; k++) {
+        const id = readId(got[k], 0);
+        const length = id && readSize(got[k], id.length);
+        if (!length || id.value !== ID.CLUSTER) return false;
+        const data = starts[k] + id.length + length.length;
+        heads.set(starts[k], { size: length.value, data, end: length.value < 0 ? -1 : data + length.value });
+      }
+      const placed = part.filter((e) => e.rel >= 0);
+      for (const e of part) if (e.rel < 0) toWalk.add(seg.start + e.cluster);
+      const places = placed.map((e) => heads.get(seg.start + e.cluster).data + e.rel);
+      const firsts = await readAll(places.map((p) => [p, LINE_BYTES]), stopped);
+      if (stopped()) return true;
+      for (let k = 0; k < placed.length; k++) {
+        const e = placed[k];
+        const block = await blockAt(places[k], firsts[k]); // a line longer than the first read gets a second one
+        if (block && block.track === e.track) found.push({ track: e.track, start: e.time, duration: block.duration ?? e.duration, bytes: block.bytes });
+        else toWalk.add(seg.start + e.cluster);
+      }
+      onProgress(Math.min(1, (i + part.length) / entries.length));
+      if (onBatch && Date.now() - lastBatch >= batchMs) {
+        lastBatch = Date.now();
+        await onBatch();
+      }
     }
     r.ahead = SCAN_AHEAD;
-    for (const at of toWalk) {
+    for (const c of toWalk) {
       if (stopped()) return true;
-      await walkCluster(clusters.get(at), wanted, found);
+      await walkCluster(heads.get(c), wanted, found);
     }
     return true;
   }
@@ -557,7 +580,7 @@ export async function openMkv(read, size, { readMany = null } = {}) {
     batchMs = BATCH_MS } = {}) {
     const wanted = new Map(listed.filter((t) => numbers.includes(t.number) && t.readable && TEXT.has(t.codec)).map((t) => [t.number, t]));
     const found = [];
-    const before = r.total;
+    const before = { ...meter };
     const stats = { clusters: 0, end: 'done' };
     const lines = new Map([...wanted.keys()].map((n) => [n, []]));
     const seen = new Set();
@@ -576,18 +599,24 @@ export async function openMkv(read, size, { readMany = null } = {}) {
       }
     };
     const snapshot = () => new Map([...lines].map(([n, list]) => [n, finishLines(list)]));
-    const indexed = !scan && wanted.size > 0 && (await fromIndex(wanted, found, onProgress, stopped));
+    const onBatch = onLines && (async () => {
+      await decode();
+      onLines(snapshot());
+    });
+    const indexed = !scan && wanted.size > 0 && (await fromIndex(wanted, found, { onProgress, stopped, from, onBatch, batchMs }));
     if (!indexed && wanted.size && !indexOnly) {
       found.length = 0;
-      const onBatch = onLines && (async () => {
-        await decode();
-        onLines(snapshot());
-      });
+      decoded = 0;
+      for (const list of lines.values()) list.length = 0;
+      seen.clear();
       await fromWholeFile(wanted, found, { onProgress, stopped, from, stats, onBatch, batchMs });
     }
+    if (stopped() && stats.end === 'done') stats.end = 'stopped';
     await decode();
     onProgress(1);
-    return { cues: snapshot(), fromIndex: indexed, stats: { ...stats, blocks: found.length, bytes: r.total - before } };
+    const reads = meter.reads - before.reads;
+    return { cues: snapshot(), fromIndex: indexed, stats: { ...stats, blocks: found.length, bytes: meter.bytes - before.bytes, reads,
+      readMs: reads ? Math.round(((meter.ms - before.ms) / reads) * 10) / 10 : 0 } };
   }
 
   // The tracks that have entries in the file's index (for the log: subtitles with none must be read by a walk).

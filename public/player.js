@@ -2023,18 +2023,13 @@ function renderLocalNote() {
 // A video file on this headset, opened as an MKV: its tracks, and the way to read its subtitles. null: not an MKV.
 function openMkvFile(file) {
   const read = (offset, length) => file.slice(offset, offset + length).arrayBuffer().then((b) => new Uint8Array(b));
-  // Many places in one call: a Blob made of the slices is read in one go.
-  const readMany = async (ranges) => {
-    const all = new Uint8Array(await new Blob(ranges.map(([offset, length]) => file.slice(offset, offset + length))).arrayBuffer());
-    let at = 0;
-    return ranges.map(([, length]) => all.subarray(at, (at += length)));
-  };
-  return openMkv(read, file.size, { readMany }).catch(() => null);
+  return openMkv(read, file.size).catch(() => null);
 }
 
-// The subtitles inside an MKV video, as choices for the menu. A track is read when you choose it: from the file's
-// index when the index lists its lines (many small places, asked for in a few calls), else by one walk through the
-// whole file, which gives every text track at once. pictures: how many tracks are pictures (Blu-ray, DVD).
+// The subtitles inside an MKV video, as choices for the menu. A track is read when you choose it, once: from the
+// file's index when the index lists its lines (small reads, 12 at a time), else by one walk through the whole file,
+// which gives every text track at once. Both start where you watch and show the lines they have found every second.
+// pictures: how many tracks are pictures (Blu-ray, DVD).
 function insideSubtitles(mkv, key) {
   if (!mkv) return { choices: [], pictures: 0 };
   const text = mkv.subtitles.filter((s) => s.text);
@@ -2051,15 +2046,21 @@ function insideSubtitles(mkv, key) {
     if (shownKey === key && subs.loading && subs.choice && cues.has(subs.choice.track)) subs.cues = cues.get(subs.choice.track);
   };
   let whole = null; // the walk through the whole file, started once
-  const read = async (s) => {
+  const readTrack = async (s) => {
     if (!whole) {
-      const got = await mkv.words([s.number], { ...options, indexOnly: true });
-      if (got.fromIndex && got.cues.get(s.number).length) return { cues: got.cues.get(s.number), way: 'index', stats: got.stats };
+      const got = await mkv.words([s.number], { ...options, indexOnly: true, from: video.currentTime, onLines: showSoFar });
+      const way = got.fromIndex ? 'index' : 'none';
+      if ((got.fromIndex && got.cues.get(s.number).length) || options.stopped()) return { cues: got.cues.get(s.number), way, stats: got.stats };
     }
     // No index, or no line of this track in it (the index may leave a track out): read the file, from where you watch.
     whole = whole || mkv.words(text.map((t) => t.number), { ...options, scan: true, from: video.currentTime, onLines: showSoFar });
     const done = await whole;
     return { cues: done.cues.get(s.number), way: 'file', stats: done.stats };
+  };
+  const jobs = new Map(); // a track chosen twice is read once
+  const read = (s) => {
+    if (!jobs.has(s.number)) jobs.set(s.number, readTrack(s));
+    return jobs.get(s.number);
   };
   const choices = text.map((s) => ({
     ...describeSubtitle({ source: 'video', language: s.language, title: s.title, forced: s.forced, hi: s.hi }),
@@ -2071,7 +2072,8 @@ function insideSubtitles(mkv, key) {
         const ms = Math.round(performance.now() - started);
         // How the reading went, for the log: never a name. mbps: how fast this headset reads its own files.
         logEvent('subtitles-read', { way, lines: cues.length, ms, codec: s.codec, end: stats.end, clusters: stats.clusters,
-          blocks: stats.blocks, mb: +(stats.bytes / 2 ** 20).toFixed(1), mbps: ms ? +((stats.bytes / 2 ** 20) / (ms / 1000)).toFixed(1) : 0 });
+          blocks: stats.blocks, reads: stats.reads, readMs: stats.readMs, mb: +(stats.bytes / 2 ** 20).toFixed(1),
+          mbps: ms ? +((stats.bytes / 2 ** 20) / (ms / 1000)).toFixed(1) : 0 });
         return cues;
       } catch (err) {
         logEvent('subtitles-read', { error: String(err && err.name), ms: Math.round(performance.now() - started), codec: s.codec });
