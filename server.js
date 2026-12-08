@@ -381,7 +381,8 @@ export function createHandler({
     if (p === '/download/wandless.html') {
       return sendFile(res, appFile, HTML, {
         'Cache-Control': 'no-store',
-        'Content-Disposition': 'attachment; filename="wandless.html"',
+        // The version is in the name: a new copy never replaces, or hides behind, an older one of the same name.
+        'Content-Disposition': `attachment; filename="wandless-${APP.version}.html"`,
       });
     }
     if (p === '/api/info') {

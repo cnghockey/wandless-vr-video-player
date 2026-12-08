@@ -8,7 +8,7 @@ import path from 'node:path';
 import { saveAuth } from '../lib/auth.js';
 import { folderId } from '../lib/folders.js';
 import { findFfmpeg } from '../lib/thumbs.js';
-import { ffprobeFor, TrackProbe, readTracks } from '../lib/tracks.js';
+import { ffprobeFor, TrackProbe, readTracks, UNPLAYABLE_AUDIO } from '../lib/tracks.js';
 import { SubtitleExtractor } from '../lib/subtitles.js';
 import { RATE, FRAME_BYTES, HEADER_BYTES, wavDataBytes } from '../lib/audio.js';
 import { startServer } from '../server.js';
@@ -21,6 +21,7 @@ import { parseSubtitles } from '../public/core.js';
 // (ffmpeg cannot make picture subtitles from text, so readTracks gets a written-out ffprobe report for those.)
 const ffmpeg = findFfmpeg();
 const skip = !ffmpeg && 'ffmpeg not found';
+let haveDts = false;
 let base;
 let srv;
 let bare;
@@ -90,6 +91,14 @@ before(async () => {
   // Noise: a shift in time cannot hide behind a tone that repeats.
   run(['-f', 'lavfi', '-i', 'color=c=gray:s=64x36:r=5:d=8', '-f', 'lavfi', '-i', 'anoisesrc=d=8:c=pink:r=48000:a=0.3:seed=7',
     '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', path.join(media, 'noise.mkv')]);
+  // The only sound is DTS (a film from a disc): the browser plays the picture with no sound. Not every ffmpeg can write DTS.
+  try {
+    run(['-f', 'lavfi', '-i', 'color=c=gray:s=64x36:r=5:d=8', ...tone(700), '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-preset', 'veryfast',
+      '-pix_fmt', 'yuv420p', '-c:a', 'dca', '-strict', '-2', '-ac', '2', path.join(media, 'dts-only.mkv')]);
+    haveDts = true;
+  } catch {
+    haveDts = false;
+  }
   fs.writeFileSync(path.join(media, 'film.en.srt'), SRT_EN);
   // An old French file in Windows-1252: "l'été" with a curly apostrophe (0x92) and é (0xE9).
   fs.writeFileSync(path.join(media, 'film.fr.srt'), Buffer.concat([Buffer.from('1\r\n00:00:01,000 --> 00:00:02,000\r\nl'),
@@ -141,6 +150,28 @@ test('readTracks: picture subtitles are not text; which audio track the browser 
   assert.equal(readTracks(report('mov,mp4,m4a,3gp,3g2,mj2', [1, 0])).nativeSure, true);
   assert.deepEqual(readTracks(report('mov,mp4,m4a,3gp,3g2,mj2', [0, 0])).audio.map((a) => a.native), [true, false], 'no mark: the first');
   assert.deepEqual(readTracks({}), { duration: 0, audio: [], nativeSure: true, subtitles: [] });
+});
+
+test('readTracks: a DTS, TrueHD or MLP track is never the one the browser plays by itself', () => {
+  const report = (format, tracks) => ({
+    format: { format_name: format, duration: '60', start_time: '0' },
+    streams: [{ index: 0, codec_type: 'video', codec_name: 'h264' },
+      ...tracks.map(([codec, d], i) => ({ index: 1 + i, codec_type: 'audio', codec_name: codec, channels: 2, disposition: { default: d } }))],
+  });
+  const flags = (t) => t.audio.map((a) => [a.codec, a.playable, a.native]);
+  // Desktop Chromium, measured: a DTS track first and an AAC track second plays the AAC.
+  assert.deepEqual(flags(readTracks(report('matroska,webm', [['dts', 1], ['aac', 0]]))), [['dts', false, false], ['aac', true, true]]);
+  assert.deepEqual(flags(readTracks(report('matroska,webm', [['truehd', 0], ['ac3', 0], ['eac3', 0]]))), [['truehd', false, false], ['ac3', true, true], ['eac3', true, false]]);
+  // The only track is DTS: nothing is native, so the page asks the laptop for the sound.
+  const only = readTracks(report('matroska,webm', [['dts', 1]]));
+  assert.deepEqual(flags(only), [['dts', false, false]]);
+  assert.equal(only.nativeSure, true);
+  assert.deepEqual(flags(readTracks(report('matroska,webm', [['dts', 0], ['mlp', 0]]))), [['dts', false, false], ['mlp', false, false]]);
+  // An MP4 that marks a DTS track default: the mark does not count, the first playable track does.
+  assert.deepEqual(flags(readTracks(report('mov,mp4,m4a,3gp,3g2,mj2', [['aac', 0], ['dts', 1], ['ac3', 0]]))), [['aac', true, true], ['dts', false, false], ['ac3', true, false]]);
+  assert.deepEqual(flags(readTracks(report('mov,mp4,m4a,3gp,3g2,mj2', [['aac', 0], ['ac3', 1]]))), [['aac', true, false], ['ac3', true, true]], 'a playable mark still counts');
+  assert.equal(UNPLAYABLE_AUDIO.test('dts'), true);
+  assert.equal(UNPLAYABLE_AUDIO.test('aac'), false);
 });
 
 const json = async (server, urlPath, cookie) => {
@@ -308,4 +339,16 @@ test('the library lists each video with a date for "newest first"', { skip }, as
   const film = lib.files.find((f) => f.path === 'film.mkv');
   const { mtimeMs } = fs.statSync(path.join(base, 'media', 'film.mkv'));
   assert.ok(film.date >= Math.round(mtimeMs) - 1 && film.date <= Date.now(), `date ${film.date}`);
+});
+
+test('a film whose only sound is DTS: the laptop says no track plays by itself, and sends that sound as a WAV', { skip }, async () => {
+  if (!haveDts) return; // this ffmpeg cannot write DTS: the unit test above holds the rule
+  const cookie = await login(srv);
+  const t = await json(srv, `/api/tracks/${F}/dts-only.mkv`, cookie);
+  assert.deepEqual(t.audio.map((a) => [a.codec, a.playable, a.native]), [['dts', false, false]]);
+  const url = `/api/audio/${F}/dts-only.mkv?stream=${t.audio[0].stream}`;
+  const at3 = HEADER_BYTES + 3 * RATE * FRAME_BYTES;
+  const part = await request(srv, url, { Cookie: cookie, Range: `bytes=${at3}-${at3 + RATE * FRAME_BYTES - 1}` });
+  assert.equal(part.status, 206);
+  assert.ok(Math.abs(toneHz(part.body) - 700) < 8, `the DTS track is converted: ${toneHz(part.body)} Hz`);
 });

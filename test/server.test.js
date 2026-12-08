@@ -8,6 +8,7 @@ import { saveAuth, loadAuth, signSession } from '../lib/auth.js';
 import { Throttle } from '../lib/auth.js';
 import { folderId } from '../lib/folders.js';
 import { startServer, attachmentHeader } from '../server.js';
+import { APP } from '../lib/update.js';
 
 const PASSWORD = 'hunter22';
 const bytes = Buffer.from(Array.from({ length: 1000 }, (_, i) => i % 251));
@@ -118,6 +119,7 @@ test('after login: page, script and library work, and hide non-video and hidden 
   const dl = await request('GET', '/download/wandless.html', h);
   assert.equal(dl.status, 200);
   assert.match(dl.headers['content-disposition'], /attachment/);
+  assert.equal(dl.headers['content-disposition'], `attachment; filename="wandless-${APP.version}.html"`, 'the version is in the name of the saved copy');
   assert.equal(dl.body.toString(), '<h1>hello</h1>');
   const lib = JSON.parse((await request('GET', '/api/library', h)).body.toString());
   assert.deepEqual(lib.files.map((f) => f.path), ['a.mp4', 'sub/b.webm']);

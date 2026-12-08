@@ -20,6 +20,12 @@ const $ = (id) => document.getElementById(id);
 const VERSION = typeof __WANDLESS_VERSION__ === 'string' ? __WANDLESS_VERSION__ : '';
 const REPO = typeof __WANDLESS_REPO__ === 'string' ? __WANDLESS_REPO__ : '';
 
+// A saved copy has its version in its name, so a new copy never hides behind an older one (the laptop names it the same way).
+const SAVED_NAME = VERSION ? `wandless-${VERSION}.html` : 'wandless.html';
+for (const el of document.querySelectorAll('.saved-name')) el.textContent = SAVED_NAME;
+for (const el of document.querySelectorAll('.saved-path')) el.textContent = `file:///sdcard/Download/${SAVED_NAME}`;
+document.getElementById('save-web').download = SAVED_NAME;
+
 const FRAMEBUFFER_SCALE = 1.5; // sharper video, more GPU work. Lower it if the headset runs hot.
 const SCREEN_HEIGHT = 2; // metres, flat screen at scale 1
 const SCREEN_START = new THREE.Vector3(0, 0, -3);
@@ -1452,7 +1458,13 @@ async function loadTracks(base) {
   Object.assign(tracks, { audio, subtitles, nativeSure: t.nativeSure });
   const lang = recall('vr-audio-lang');
   const wanted = lang ? audio.find((a) => baseLanguage(a.language) === lang) : null;
-  chooseAudio(wanted || audio.find((a) => a.native) || null, { sure: !!wanted });
+  // No track the browser can play by itself (DTS, TrueHD): the first one comes from the laptop, which converts it.
+  chooseAudio(wanted || audio.find((a) => a.native) || audio[0] || null, { sure: !!wanted });
+  const converted = audio.length && !audio.some((a) => a.native);
+  $('audio-note').textContent = converted
+    ? `The sound of this video is in ${[...new Set(audio.map((a) => a.codec.toUpperCase()))].join(', ')}, which the headset cannot play. The PC converts it.`
+    : '';
+  $('audio-note').hidden = !converted;
   chooseSubtitle(pref && pref.lang ? pickSubtitle(subtitles, pref) : null);
   renderTrackChoices();
 }
@@ -2182,9 +2194,10 @@ async function openLocal(item) {
     chooseAudio(wanted || audio.find((a) => a.native), { sure: !!wanted });
   }
   const silent = mkv ? mkv.audio.filter((a) => !a.playable).map((a) => a.codec.replace(/^A_/, '').split('/')[0]) : [];
-  $('audio-note').textContent = silent.length
-    ? `This video also has ${silent.length === 1 ? 'an audio track' : `${silent.length} audio tracks`} in ${[...new Set(silent)].join(', ')}, which the headset cannot play.`
-    : '';
+  const codecs = [...new Set(silent)].join(', ');
+  $('audio-note').textContent = !silent.length ? ''
+    : audio.length ? `This video also has ${silent.length === 1 ? 'an audio track' : `${silent.length} audio tracks`} in ${codecs}, which the headset cannot play.`
+      : `This video has no sound that the headset can play: its audio is in ${codecs}. It plays with no sound.`;
   $('audio-note').hidden = !silent.length;
   let pref = null;
   try {
@@ -2372,6 +2385,31 @@ function showStatus(text) {
 if (!window.isSecureContext) showStatus('This page is not secure, so VR cannot start. Open the https:// address.');
 else if (!navigator.xr) showStatus('This browser has no WebXR. Use the Meta Quest Browser.');
 
+// Why VR did not start. A copy saved on the headset sends no log, so this record, kept on the headset and shown under
+// Problems on the How to use tab, is the only trace of a refusal.
+const START_ERROR_KEY = 'vr-start-error';
+
+async function renderDiag() {
+  const where = served ? 'served by the laptop' : location.protocol === 'file:' ? 'a file on this headset' : 'the copy on the web';
+  const lines = [`This is Wandless ${VERSION || '(version not known)'}, ${where}.`,
+    `Browser: ${(navigator.userAgent.match(/OculusBrowser\/[\d.]+|Chrome\/[\d.]+/g) || ['not known']).join(' ')}. Secure page: ${window.isSecureContext ? 'yes' : 'no'}.`];
+  if (navigator.xr) {
+    const ask = async (mode) => {
+      try {
+        return (await navigator.xr.isSessionSupported(mode)) ? 'yes' : 'no';
+      } catch (err) {
+        return `error (${err.name})`;
+      }
+    };
+    lines.push(`WebXR: yes. VR: ${await ask('immersive-vr')}. Room view: ${await ask('immersive-ar')}.`);
+  } else lines.push('WebXR: no.');
+  try {
+    const last = JSON.parse(recall(START_ERROR_KEY) || 'null');
+    if (last) lines.push(`Last start error, ${new Date(last.at).toLocaleString()}: ${last.what}`);
+  } catch { /* nothing kept */ }
+  $('diag').textContent = lines.join('\n');
+}
+
 // Two ways in: plain VR, and VR with passthrough (the real room behind the picture) when the browser offers it.
 // Passthrough is a different kind of session, so it is chosen here, before you go in.
 async function startSession(mode) {
@@ -2386,7 +2424,12 @@ async function startSession(mode) {
     });
     await renderer.xr.setSession(session);
   } catch (err) {
-    showError(`Could not start ${mode === 'immersive-ar' ? 'room view' : 'VR'}: ${err.message}`);
+    const what = `${err && err.name ? `${err.name}: ` : ''}${err && err.message ? err.message : String(err)}`;
+    remember(START_ERROR_KEY, JSON.stringify({ at: Date.now(), mode, what: what.slice(0, 300) }));
+    logEvent('start-error', { mode, name: String(err && err.name), message: String(err && err.message).slice(0, 100) });
+    flushLog();
+    showError(`Could not start ${mode === 'immersive-ar' ? 'room view' : 'VR'}: ${what.replace(/\.$/, '')}. Details: How to use tab, Problems.`);
+    renderDiag();
   }
 }
 
@@ -2412,6 +2455,7 @@ async function setupEnterButtons() {
   }
 }
 setupEnterButtons();
+renderDiag();
 
 try {
   debugOn = localStorage.getItem('vr-debug') === '1';

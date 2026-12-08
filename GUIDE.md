@@ -219,12 +219,14 @@ You do not need the PC or the network for videos stored on the headset. You need
 
 **Once, at home, with the PC on:**
 1. Open the player page from the PC. On the **This headset** tab, tap **Download the player to this headset**.
-   The headset saves `wandless.html` in its `Download` folder. Do this again after each update of the player.
+   The headset saves `wandless-<version>.html` in its `Download` folder (for example `wandless-0.1.10.html`). Do this again
+   after each update of the player. Each version has its own name, so the new copy never hides behind an older one:
+   delete the older wandless files, and bookmark the new one. The page shows its version, in orange, beside its name.
 2. Put videos on the headset. Two ways:
    - Open a video in the library, then tap **Download this video to the headset**. It goes into the `Download` folder.
      A big file takes minutes. With subtitles on, also tap **Download these subtitles too**.
    - Or copy videos with a USB cable, for example into the headset's `Movies` folder.
-3. In the Quest Browser, open `file:///sdcard/Download/wandless.html` and bookmark it.
+3. In the Quest Browser, open `file:///sdcard/Download/wandless-<version>.html` and bookmark it.
 
 **With no PC:** on Wi-Fi, open <https://cnghockey.github.io/wandless-vr-video-player/> on the headset and tap
 **Download this page to the headset**. Then do step 3.
@@ -261,7 +263,10 @@ choice and the subtitles inside MKV videos are newer: test them at home with Wi-
 | Hands do nothing in VR | Use the **Meta Quest Browser**. Tap the icon at the left of the address bar, set Hand tracking to **Allow**, and reload. |
 | The menu does not open | Raise your hand into your view and double pinch quickly. |
 | The picture stays grey behind the Meta menu | Wait one minute. Wandless then leaves VR by itself and the Browser shows the video's page. Press **Watch in VR**: the video goes on where it was. |
-| A video does not play | MP4 with H.264, H.265 or AV1 video and AAC sound works best. AC3 and EAC3 sound work too. MKV files are not proven on the Quest yet. DTS sound does not play: choose another audio track, or convert the file. |
+| A video does not play | MP4 with H.264, H.265 or AV1 video and AAC sound works best. AC3 and EAC3 sound work too. MKV files are not proven on the Quest yet. DTS sound does not play on the headset (the picture plays with no sound): from the PC, the PC converts it by itself. |
+| A red line under **Watch in VR** says VR could not start | Close the Meta menu and any other VR app, reload the page, and tap **Watch in VR** again. If it fails again, open the **How to use** tab: under **Problems** it lists the version of the page, the browser, whether the browser allows VR, and the last error it got. Send that text when you report the problem. |
+| You do not know which version the saved copy is | The page shows its version, in orange, beside its name. The saved file has it in its name too: `wandless-<version>.html`. A copy saved before version 0.1.6 shows no version: save a new copy (section 10) and delete the old file. The browser adds " (1)" to a name that exists, and a bookmark still opens the old file, so check the version after you save. |
+| A video has a picture and no sound | Its sound may be DTS. The headset cannot play DTS. A video from the PC plays: the PC converts the sound, and the page says so. Reload the page after an update of Wandless. A video stored on the headset plays with no sound, and its page says so: put it on the PC, or convert its sound to AAC. |
 | The picture looks wrong | Change the picture settings on the video's page, or on the **View** page of the menu in VR. |
 | Each eye alone looks right, both eyes together do not | Tick **Swap the eyes** on the video's page, or press **Swap eyes** on the **View** page in VR. |
 | A passthrough video shows red corners | Choose **VR180 fisheye** and tick the passthrough box. |

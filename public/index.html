@@ -27,6 +27,8 @@
     border-bottom: 1px solid var(--line); }
   .bar h1 { margin: 0; font-size: 26px; white-space: nowrap; }
   .bar h1 small { font-size: 15px; font-weight: 500; color: var(--dim); }
+  #version { color: var(--accent); font-weight: 700; }
+  #diag { white-space: pre-line; overflow-wrap: anywhere; }
   .tabs { display: flex; gap: 8px; flex: 1; flex-wrap: wrap; }
   .tabs button { border-radius: 999px; padding: 10px 18px; border-color: transparent; background: transparent; color: var(--dim); }
   .tabs button[aria-selected="true"] { background: var(--card); border-color: var(--line); color: var(--text); font-weight: 600; }
@@ -179,15 +181,15 @@
         <h2>Stream from a Windows PC</h2>
         <p>Install Wandless on a Windows PC. The headset then shows the video folders of the PC, with previews, subtitles and audio tracks. It is free and open source.</p>
         <a class="button" href="https://github.com/cnghockey/wandless-vr-video-player#readme" rel="noopener noreferrer">Get Wandless on GitHub</a>
-        <p class="note">No network on a flight? <a href="" download="wandless.html">Download this page to the headset</a> first. Then open <code>file:///sdcard/Download/wandless.html</code> in the browser and bookmark it.</p>
+        <p class="note">No network on a flight? <a id="save-web" href="" download="wandless.html">Download this page to the headset</a> first. It is saved as <code class="saved-name">wandless-VERSION.html</code>: the version is in the name. Then open <code class="saved-path">file:///sdcard/Download/wandless-VERSION.html</code> in the browser and bookmark it. Delete the older wandless files.</p>
       </section>
       <section class="laptop-only">
         <h2>Watch with the laptop off</h2>
         <p id="offline-note" hidden>This is the copy of the player on this headset. It plays only the files on this headset.</p>
         <ol>
-          <li>With the laptop on, tap <b>Download the player to this headset</b>. Do this again after each update.</li>
+          <li>With the laptop on, tap <b>Download the player to this headset</b>. Do this again after each update: each version has its own file name, so the new copy never hides behind an older one.</li>
           <li>Put videos on the headset: open a video and tap <b>Download this video to the headset</b>, or copy files with a USB cable.</li>
-          <li>In the browser, open <code>file:///sdcard/Download/wandless.html</code> and bookmark it.</li>
+          <li>In the browser, open <code class="saved-path">file:///sdcard/Download/wandless-VERSION.html</code> and bookmark it. Delete the older wandless files.</li>
         </ol>
         <a id="save-offline" class="button" href="/download/wandless.html" download hidden>Download the player to this headset</a>
       </section>
@@ -246,11 +248,13 @@
       <ul>
         <li><b>Hands do nothing in VR</b>: use the Meta Quest Browser. Tap the icon at the left of the address bar, set Hand tracking to Allow, and reload this page.</li>
         <li><b>The picture stays grey behind the Meta menu</b>: wait one minute. Wandless then leaves VR by itself. Press Watch in VR: the video goes on where it was.</li>
-        <li><b>A video does not play</b>: MP4 or MKV with H.264, H.265 or AV1 video and AAC, AC3 or EAC3 sound works best. DTS sound does not play.</li>
+        <li><b>A video does not play</b>: MP4 or MKV with H.264, H.265 or AV1 video and AAC, AC3 or EAC3 sound works best. DTS sound does not play: the picture plays with no sound.</li>
+        <li><b>VR does not start</b>: a red line under <b>Watch in VR</b> says what the browser answered. Close the Meta menu and other VR apps, reload this page, and tap Watch in VR again. If it still fails, the line below says which copy and which browser this is.</li>
         <li><b>The picture looks wrong</b>: change the projection or the 3D layout, on the video's page or on the View page of the menu.</li>
         <li><b>A passthrough video shows its coloured background, or looks see-through in your room</b>: on the video's page, look at
           <b>Your room</b>. A filled background colour is found and removed by itself; for a black one, choose Remove a black background.</li>
       </ul>
+      <p class="note" id="diag"></p>
       <label class="check"><input id="debug" type="checkbox"> Show gesture numbers in VR (for tuning)</label>
     </section>
     <p class="credits">Wandless uses three.js (MIT) and the generic hand models of the WebXR Input Profiles project (MIT, &copy; 2019 Amazon).</p>

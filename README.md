@@ -202,10 +202,14 @@ the **Folder** list. It can open their subfolders too, and **Search** looks in e
 ## On the headset, with no laptop and no network (airplane mode)
 
 1. Once, on Wi-Fi: open the player page, then the **This headset** tab, and tap **Download the player to this headset**.
+   The file is saved as `wandless-<version>.html` (for example `wandless-0.1.10.html`): the version is in the name, so a new
+   copy never hides behind an older one of the same name (the browser adds " (1)" to a name that exists, and a bookmark
+   then still opens the old file). Delete the older wandless files, and bookmark the new one.
    Or copy `dist\wandless.html` to the headset over USB, into the `Download` folder.
    To put a laptop video on the headset: pick it, then tap **Download this video to the headset**
    (`/media/<folder id>/<file>?download=1`, saved under its own name in `Download`). Or copy it over USB.
-2. Later, in airplane mode: open the Quest Browser and go to `file:///sdcard/Download/wandless.html`.
+2. Later, in airplane mode: open the Quest Browser and go to `file:///sdcard/Download/wandless-<version>.html`. The page
+   shows its version, in orange, beside its name.
 3. Tap **Choose videos** and pick your videos, all in one go: press and hold the first one, then tap the others.
    The page then shows them in its own list: a search box, the order you choose, and a preview of each one.
    Where the browser can give a whole folder, **Choose a folder** shows too: see below.
@@ -266,7 +270,7 @@ offline cache.
   library, no passcode and no log.
 - It asks its host for the page and for nothing else. The video is not uploaded. GitHub, the host, sees the internet
   address of the device when the page loads.
-- **Download this page to the headset** saves it as `wandless.html`, for airplane mode (the section above).
+- **Download this page to the headset** saves it as `wandless-<version>.html`, for airplane mode (the section above).
 - The build marks the page: `node scripts/build.mjs --web https://name.example/path/` writes `dist/site/index.html`
   with `data-web-copy` on `<html>`, and `public/player.js` then never asks for the laptop's `/api/...`. The same
   command makes a copy for your own web host.
@@ -502,7 +506,10 @@ if it is somewhere else. With no ffmpeg the list shows names only.
 - Best: MP4 or WebM, H.264, H.265 or AV1 video, AAC audio. Meta lists AC3 and EAC3 sound as supported too.
 - MKV: Chromium 156 plays MKV with H.264 and AAC, AC3 or EAC3 (tested in Edge). Meta's container list names only MP4,
   WebM and Ogg: **an MKV on the Quest is not proven yet.**
-- DTS sound: the browser does not play the file at all (tested). Choose another audio track, or convert it.
+- DTS, TrueHD and MLP sound: the browser skips such a track (tested in desktop Edge, an MKV with H.264 and DTS: the picture
+  plays with no sound; with a DTS track first and an AAC track second, it plays the AAC). From the PC, Wandless converts the
+  track: the laptop marks it as not playable by the browser (`UNPLAYABLE_AUDIO` in `lib/tracks.js`), and the page plays the
+  PC's copy of it, with a note. A video on the headset has no sound then, and its page says so.
 - The layout is guessed from the file name: `180`, `LR`, `SBS`, `3dh` (side by side), `TB`, `OU`, `3dv` (top and bottom).
   Fisheye: `FISHEYE` / `FISHEYE190` (190 degrees), `MKX200` (200), `VRCA220` (220), and `alpha` (a packed mask, fisheye 190).
   A VR180 file with no layout word is guessed from its frame size, and the server's picture check finds fisheye files.
