@@ -609,7 +609,8 @@ const box = (id, x, y, w, h) => ({ id, x, y, w, h });
 
 // The menu has pages. All are the same size, in canvas pixels.
 //   'main':  Home, -10 s, play, +10 s, X / the time, the seek bar, the length / slower, the speed, faster, the speed
-//            presets / a row of up to three buttons, `extras`, in order (for example ['subs', 'audio', 'view']).
+//            presets / a row of up to three buttons, `extras`, in order (for example ['subs', 'audio', 'view']),
+//            then Exit VR, always last: a hand-tracked page must show a clear way out of VR.
 //   'subs', 'audio': Back, the title, X / `count` choices, six at a time from `start` / page buttons when there are
 //            more than six; the Subtitles page also has Earlier and Later (the subtitle timing).
 //   'view':  Back, the title, X / projection / 3D layout / Reset view and Passthrough.
@@ -622,7 +623,7 @@ export function panelLayout(page = 'main', { extras = ['view'], count = 0, start
       box('close', 600, 8, 112, 64), box('seek', 104, 80, 512, 52), box('speed-down', 8, 140, 80, 60), box('speed-up', 192, 140, 80, 60));
     SPEED_PRESETS.forEach((s, i) => buttons.push(box(`speed:${s}`, 280 + i * 88, 140, 80, 60)));
     texts.push(box('time', 8, 80, 88, 52), box('duration', 624, 80, 88, 52), box('speed', 96, 140, 88, 60));
-    const row = extras.slice(0, 3);
+    const row = [...extras.slice(0, 3), 'exit'];
     const w = Math.floor((704 - 8 * (row.length - 1)) / row.length);
     row.forEach((id, i) => buttons.push(box(id, 8 + i * (w + 8), 208, w, 72)));
     return { buttons, texts };

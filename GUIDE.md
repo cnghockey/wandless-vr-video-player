@@ -136,6 +136,7 @@ open. Otherwise they stay out of the picture. They look like smooth, see-through
 | Move the screen (flat) | Pinch with one hand and move it. |
 | Resize the screen (flat) | Pinch with both hands. Move them apart or together. |
 | Stop and pick another video | Press **Home** on the menu. |
+| Leave VR and keep the video | Press **Exit VR** on the menu. **Watch in VR** goes on where you stopped. |
 
 **The Meta menu:** when you open it (for example, to change the Wi-Fi), the video pauses. Close it and the video
 plays again.
@@ -146,7 +147,7 @@ It opens on its main page:
 2. The time, the seek bar and the length. Point at the bar and pinch, or pinch and drag along it.
 3. Speed: −, the speed now, +, then 1×, 1.25×, 1.5×, 1.75×, 2×. The + goes on to 3×.
 4. **Subtitles** and **Audio** (only when the video has them), **View**, and **Reset view** when there is room.
-   In room view, **Passthrough** too.
+   In room view, **Passthrough** too. **Exit VR** is always last.
 
 The other pages have **‹ Back** at the top left and **X** at the top right:
 - **View:** the picture (VR180, Fisheye, Flat screen), the 3D layout (2D, Side by side, Top-bottom), Reset view,

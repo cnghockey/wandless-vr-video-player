@@ -67,7 +67,10 @@ export async function buildApp({ outDir = path.join(ROOT, 'dist'), site = null }
   fs.mkdirSync(outDir, { recursive: true });
   const file = path.join(outDir, site === null ? 'wandless.html' : 'index.html');
   fs.writeFileSync(file, html);
-  if (site !== null) fs.copyFileSync(path.join(ROOT, 'brand', 'wandless-banner.png'), path.join(outDir, 'wandless-banner.png'));
+  // The banner is the picture a shared link shows. The tile (16:9, 2560 x 1440) is the picture for app listings.
+  if (site !== null) {
+    for (const pic of ['wandless-banner.png', 'wandless-tile.png']) fs.copyFileSync(path.join(ROOT, 'brand', pic), path.join(outDir, pic));
+  }
   return { file, bytes: Buffer.byteLength(html) };
 }
 

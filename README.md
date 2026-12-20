@@ -294,6 +294,7 @@ control run with the laptop's page on the same server does ask for `/api/...`. *
 | Both | Push a finger through a button | Press it (close range) |
 | Both | Press the **X**, pinch anywhere that is not the menu, or look away from it | The menu closes |
 | Both | Press **Home** on the menu | Close the video, leave VR and go back to the list |
+| Both | Press **Exit VR** on the menu | Leave VR and keep the video: it pauses where it is, and **Watch in VR** goes on from there |
 | Both | **Prayer hands**: press both palms together, fingertips touching, held 0.2 s (a clap that stays), at chest height or higher | Pause or play ("Paused" / "Playing" shows). Part the hands before the next one. A quick clap, steepled fingers, clasped hands, a two-hand pinch and palms together in the lap never count. |
 
 **Only a hand you can see counts.** A hand in the bottom quarter of your view (more than about 25 degrees below where
@@ -341,7 +342,7 @@ It is about 32 by 13 degrees of your view (round 6: 38 by 30), 60 cm away and a 
 - It always opens on its main page. Rows: Home, -10 s, play or pause, +10 s, X / the time, the seek bar, the length /
   −, the speed, +, then 1×, 1.25×, 1.5×, 1.75×, 2× / up to three buttons: **Subtitles** and **Audio** (only when the
   video has subtitles, or more than one audio track), **View**, then **Reset view** and **Passthrough** (room view only)
-  while there is room.
+  while there is room, and **Exit VR** always last.
 - **View** page: Back, X / Picture: VR180, Fisheye, Flat screen / 3D: 2D, Side by side, Top-bottom / Reset view,
   Passthrough.
 - **Subtitles** page: Off and the subtitles, six at a time (‹ › for more) / Earlier and Later: the timing in 0.5 s
@@ -575,7 +576,8 @@ on the first run).
 ## Logo
 
 The icon is `brand/wandless-icon.svg`: two fingertips meeting in a pinch, with a spark where they touch (the magic, with no wand).
-The PNG sizes, `wandless.ico` and the banner in `brand/` are made from it. The page icon is the same SVG, inside each page.
+The PNG sizes, `wandless.ico`, the banner and the tile in `brand/` are made from it. The tile
+(`wandless-tile.png`, 16:9, 2560 x 1440) is the picture for app listings; the copy on the web serves it beside the page. The page icon is the same SVG, inside each page.
 
 ## More from us
 

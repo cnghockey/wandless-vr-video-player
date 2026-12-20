@@ -9,6 +9,7 @@ on:
       - 'public/**'
       - 'scripts/build.mjs'
       - 'brand/wandless-banner.png'
+      - 'brand/wandless-tile.png'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/web-copy.yml'

@@ -48,6 +48,8 @@ test('the copy for the web is marked, says what it is, and stays one self-contai
   assert.ok(html.includes(`<link rel="canonical" href="${site}">`));
   assert.ok(html.includes(`<meta property="og:image" content="${site}wandless-banner.png">`));
   assert.ok(fs.statSync(path.join(out, 'wandless-banner.png')).size > 1000, 'the picture a shared link shows is beside the page');
+  const tile = fs.readFileSync(path.join(out, 'wandless-tile.png'));
+  assert.deepEqual([tile.readUInt32BE(16), tile.readUInt32BE(20)], [2560, 1440], 'the listing tile is beside the page, 2560 x 1440');
   assert.equal((html.match(/<script/g) || []).length, 1);
   assert.ok(!html.includes('<!--'));
   assert.ok(!/<script[^>]*\bsrc=/.test(html) && !/<link[^>]*rel=["']?stylesheet/.test(html), 'nothing loads from another address');

@@ -538,6 +538,7 @@ function labelFor(id) {
   if (id === 'audio') return `Audio\n${tracks.audioChoice ? tracks.audioChoice.label : ''}`;
   if (id === 'view') return `View\n${PROJ_NAME[state.projection]} · ${state.stereo === 'mono' ? '2D' : '3D'}`;
   if (id === 'reset') return 'Reset view';
+  if (id === 'exit') return 'Exit VR';
   if (id === 'swap') return `Swap eyes\n${state.swap ? 'On' : 'Off'}`;
   if (id === 'pass') return `Passthrough\n${state.passthrough ? (state.roomOn ? 'On' : 'Off') : 'only in room view'}`;
   if (id.startsWith('proj:')) return PROJ_NAME[id.slice('proj:'.length)];
@@ -677,7 +678,11 @@ function drawDebug() {
 
 function act(id, canvasX) {
   if (id === 'home') closeVideo();
-  else if (id === 'close') closePanel('x');
+  else if (id === 'exit') {
+    // Leave VR and keep the video: it pauses where it is (sessionend), and "Watch in VR" goes on from there.
+    const open = renderer.xr.getSession();
+    if (open) open.end().catch(() => {});
+  } else if (id === 'close') closePanel('x');
   else if (id === 'menu') Object.assign(menu, { page: 'main', start: 0 });
   else if (id === 'subs' || id === 'audio' || id === 'view') {
     menu.page = id;

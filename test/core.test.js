@@ -396,6 +396,14 @@ test('on every menu page, the buttons and the texts stay inside the panel and ne
   }
 });
 
+test('the main page always ends its bottom row with Exit VR, whatever else the row holds', () => {
+  for (const extras of [[], ['view'], ['subs', 'view'], ['subs', 'audio', 'view'], ['subs', 'audio', 'view', 'reset']]) {
+    const bottom = Math.max(...panelLayout('main', { extras }).buttons.map((b) => b.y));
+    const row = panelLayout('main', { extras }).buttons.filter((b) => b.y === bottom).sort((a, b) => a.x - b.x).map((b) => b.id);
+    assert.deepEqual(row, [...extras.slice(0, 3), 'exit'], JSON.stringify(extras));
+  }
+});
+
 test('buttonAt and seekFraction', () => {
   const { buttons } = panelLayout('main');
   const play = buttons.find((b) => b.id === 'play');
@@ -432,8 +440,8 @@ test('the main page: the speed presets and the two speed steps; a list page show
   assert.ok(subsIds.includes('earlier') && subsIds.includes('later'), 'the subtitle timing');
   assert.ok(!panelLayout('audio', { count: 2 }).buttons.some((b) => b.id === 'earlier'), 'no timing on the Audio page');
   const row = (extras) => panelLayout('main', { extras }).buttons.filter((b) => b.y === 208).map((b) => `${b.id}:${b.w}`);
-  assert.deepEqual(row(['subs', 'audio', 'view']), ['subs:229', 'audio:229', 'view:229']);
-  assert.deepEqual(row(['view', 'reset']), ['view:348', 'reset:348'], 'two buttons share the row');
+  assert.deepEqual(row(['subs', 'audio', 'view']), ['subs:170', 'audio:170', 'view:170', 'exit:170'], 'four buttons share the row');
+  assert.deepEqual(row(['view', 'reset']), ['view:229', 'reset:229', 'exit:229'], 'three buttons share the row');
 });
 
 test('describeInputs says whether hand tracking was granted and what input exists', () => {
