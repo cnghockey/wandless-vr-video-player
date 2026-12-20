@@ -378,10 +378,11 @@ export function createHandler({
     if (!read) throw new HttpError(405, 'Method not allowed');
 
     if (p === '/') return sendFile(res, appFile, HTML, { 'Cache-Control': 'no-store' });
-    if (p === '/download/wandless.html') {
+    if (/^\/download\/wandless(-[0-9A-Za-z.]+)?\.html$/.test(p)) {
       return sendFile(res, appFile, HTML, {
         'Cache-Control': 'no-store',
         // The version is in the name: a new copy never replaces, or hides behind, an older one of the same name.
+        // It is in the address too (the page asks for wandless-VERSION.html), so a browser that guesses the name from the address gets the same one.
         'Content-Disposition': `attachment; filename="wandless-${APP.version}.html"`,
       });
     }

@@ -25,6 +25,9 @@ const SAVED_NAME = VERSION ? `wandless-${VERSION}.html` : 'wandless.html';
 for (const el of document.querySelectorAll('.saved-name')) el.textContent = SAVED_NAME;
 for (const el of document.querySelectorAll('.saved-path')) el.textContent = `file:///sdcard/Download/${SAVED_NAME}`;
 document.getElementById('save-web').download = SAVED_NAME;
+// The laptop's copy: the name is in the address, in the download name and in the laptop's header. Every browser then agrees.
+document.getElementById('save-offline').href = `/download/${SAVED_NAME}`;
+document.getElementById('save-offline').download = SAVED_NAME;
 
 const FRAMEBUFFER_SCALE = 1.5; // sharper video, more GPU work. Lower it if the headset runs hot.
 const SCREEN_HEIGHT = 2; // metres, flat screen at scale 1

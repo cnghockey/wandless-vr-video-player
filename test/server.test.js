@@ -121,6 +121,14 @@ test('after login: page, script and library work, and hide non-video and hidden 
   assert.match(dl.headers['content-disposition'], /attachment/);
   assert.equal(dl.headers['content-disposition'], `attachment; filename="wandless-${APP.version}.html"`, 'the version is in the name of the saved copy');
   assert.equal(dl.body.toString(), '<h1>hello</h1>');
+  // The page asks for the versioned name: the same file, the same header (a browser that names a file from its address gets the same name).
+  const named = await request('GET', `/download/wandless-${APP.version}.html`, h);
+  assert.equal(named.status, 200);
+  assert.equal(named.headers['content-disposition'], `attachment; filename="wandless-${APP.version}.html"`);
+  assert.equal(named.body.toString(), '<h1>hello</h1>');
+  for (const other of ['/download/other.html', '/download/wandless-1.0/x.html', '/download/wandless-.html', '/download/wandless.html.exe']) {
+    assert.equal((await request('GET', other, h)).status, 404, `${other} is not a download`);
+  }
   const lib = JSON.parse((await request('GET', '/api/library', h)).body.toString());
   assert.deepEqual(lib.files.map((f) => f.path), ['a.mp4', 'sub/b.webm']);
   assert.equal(lib.files[0].size, 1000);
