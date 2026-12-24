@@ -2,11 +2,25 @@
 
 # Wandless VR Video Player
 
-**Watch VR video on your Meta Quest with your hands alone. Leave the controllers in the drawer.**
+**Who wants to bring controllers on a plane?**
 
-A VR180 and flat video player with hand tracking. Free and open source. No account. No ads. Nothing to install on the headset.
+Wandless plays VR180 and flat video on a Meta Quest with hand tracking alone. Your hands are the remote.
+It needs no Wi-Fi, no PC and no elbow room. Free and open source. No account. No ads.
 
-[Try it now](#try-it-now-in-one-minute) · [Why Wandless](#why-wandless) · [Install](#install-on-your-pc) · [Guide](GUIDE.md) · [Limits](#honest-limits) · [Support](#support--donate)
+[Pack it for a flight](#%EF%B8%8F-pack-it-for-a-flight) · [Try it now](#try-it-now-in-one-minute) · [Your hands are the remote](#-your-hands-are-the-remote) · [Install on a PC](#install-on-your-pc) · [Guide](GUIDE.md) · [Honest limits](#honest-limits)
+
+## ✈️ Pack it for a flight
+
+Your carry-on: one headset, two hands. You were bringing the hands anyway.
+
+1. **The day before, at home:** open <https://cnghockey.github.io/wandless-vr-video-player/> on the headset and tap **Download this page to the headset**. The whole player is one file of less than 1 MB.
+2. **Copy your films** to the headset, over USB or from your PC's library.
+3. **Do one test with the Wi-Fi off.** Your sofa is a better place for surprises than seat 32B.
+4. **On the plane:** open the saved page, choose your films, tap **Watch in VR**.
+
+Then forget the seat in front of you. Make the screen as large as you like, put it where your neck is happy, and pause with your palms together when the snacks arrive. The passenger next to you will think you are very polite.
+
+The [guide](GUIDE.md#10-videos-on-the-headset-with-no-pc-airplane-mode) has each step.
 
 ## Try it now, in one minute
 
@@ -16,7 +30,7 @@ No PC, no install. On the headset, open this address in the Meta Quest Browser:
 
 Tap **Choose videos**, pick a video that is stored on the headset, then tap **Watch in VR**.
 
-## Why Wandless
+## What you get
 
 ### 🤏 Your hands are the remote
 
@@ -25,33 +39,29 @@ Tap **Choose videos**, pick a video that is stored on the headset, then tap **Wa
 | Pinch with two hands, pull apart | Zoom in |
 | Pinch with one hand, move it | Turn the picture, or put the screen where you want it |
 | Flick a hand | Skip 1 minute forward, or 30 seconds back |
-| Press your palms together | Pause, and play again |
+| Press your palms together | Pause, and play again. Namaste. |
 | Pinch twice | Open the menu |
 
-Rest your hands in your lap and nothing happens. You can eat popcorn.
+Rest your hands in your lap and nothing happens. Popcorn is safe.
 
 ### 🛋️ The person stands in your room
 
-Open a passthrough video and the background goes away by itself. Wandless looks at the picture to find the mask or the plain background: no settings, no special file name.
+Open a passthrough video and the background goes away by itself. Wandless looks at the picture to find the mask or the plain background. You don't need a special file name.
 
 ### 🎬 Your files, as they are
 
 - **Subtitles in VR:** from a file next to the video, or from inside the video.
-- **Any audio track** of the file, even those that the headset's browser cannot switch to. DTS sound plays too, through your PC.
+- **Any audio track** of the file, even those that the headset's browser cannot switch to.
 - **Speed from 0.5× to 3×,** in small steps. Wandless remembers your speed and your languages for the next video.
-- **VR180 and flat video.** Watch a normal film on a screen as large as you like.
+- **VR180 and flat video.** A normal film on a screen the size of a house is still a normal film, but better.
 
-### 💻 Your PC does the work, without the work
+### 💻 At home, your PC does the work
 
 Double-click one file on Windows. There is no terminal and no administrator password. A control page shows the address to type on the headset, and you pick your video folders in the normal Windows window. New versions install with one button.
 
-### ✈️ It works on a plane
-
-The whole player is one file of less than 1 MB. Save it on the headset, copy your videos, and watch with no PC and no network.
-
 ### 🔒 What you watch is your business
 
-Your videos go from your PC to your headset, over your own Wi-Fi. A passcode protects the library, and wrong tries lock it. The only thing that Wandless asks the internet is "is there a new version?", and you can turn that off.
+Your videos go from your PC to your headset, over your own Wi-Fi. A passcode protects the library, and wrong tries lock it. The PC program asks the internet one thing: "is there a new version?". You can turn that off.
 
 ## Install on your PC
 
@@ -64,7 +74,8 @@ The [guide](GUIDE.md) shows each step, the gestures, passthrough and airplane mo
 ## Honest limits
 
 - Tested on a Meta Quest 3S with the Meta Quest Browser, and on Windows 11. Other browsers may not give the page your hands.
-- Not there yet: VR360, controllers, "continue where I stopped", choosing the next video inside VR, and picture subtitles (DVD, Blu-ray).
+- On a plane: DTS sound does not play from a file on the headset (at home, your PC converts it). Hand tracking needs some light: leave the reading lamp on.
+- Not there yet: VR360, controllers (that would be a strange thing to add now), "continue where I stopped", choosing the next video inside VR, and picture subtitles (DVD, Blu-ray).
 
 The full list, and how everything works inside, is in the [technical reference](docs/REFERENCE.md).
 
@@ -99,3 +110,5 @@ AI agents pay for with Bitcoin over Lightning. No signup. No KYC.
 Our other open source work is on [github.com/cnghockey](https://github.com/cnghockey). For example, the
 [Sats4AI MCP server](https://github.com/cnghockey/sats4ai-mcp-server) and the
 [L402 client examples](https://github.com/cnghockey/sats4ai-l402-examples). Check them out.
+
+*Serious software, by people who don't take themselves seriously.*
